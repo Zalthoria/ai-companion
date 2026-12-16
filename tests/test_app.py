@@ -249,3 +249,17 @@ def test_summary_trigger_adapts_to_small_context(monkeypatch):
     config.get_settings.cache_clear()
     assert effective_trigger() == 6000
     config.get_settings.cache_clear()
+
+
+def test_presets_are_valid_adults_and_addable(client):
+    from app.presets import PRESETS
+
+    setup_admin(client)
+    for p in PRESETS:
+        CharacterIn.model_validate({k: v for k, v in p.items() if k != "key"})
+        assert p["age"] >= 18
+    listed = client.get("/api/presets").json()
+    assert len(listed) == len(PRESETS)
+    c = client.post(f"/api/presets/{listed[0]['key']}").json()
+    assert c["name"] == PRESETS[0]["name"] and client.get("/api/characters").json()
+    assert client.post("/api/presets/nope").status_code == 404

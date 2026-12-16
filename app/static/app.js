@@ -178,7 +178,8 @@ async function loadPersonas() { state.personas = await api("/personas"); return 
 async function viewChats(body) {
   const [chats, chars] = await Promise.all([api("/chats"), loadCharacters()]);
   const byId = Object.fromEntries(chars.map((c) => [c.id, c]));
-  if (!chats.length) body.innerHTML = `<div class="empty">No chats yet.<br>${chars.length ? "Tap + to start one." : "Create a character first."}</div>`;
+  if (!chats.length) body.innerHTML = `<div class="empty">No chats yet.<br>${chars.length ? "Tap + to start one." : `Add a character first.<br><br><button class="primary" id="ps">✨ Pick a ready-made character</button>`}</div>`;
+  body.querySelector("#ps")?.addEventListener("click", presetSheet);
   const ul = h(`<ul class="list"></ul>`);
   for (const c of chats) {
     const lead = byId[c.character_ids[0]];
@@ -226,7 +227,10 @@ async function newChatSheet() {
 
 async function viewCharacters(body) {
   const chars = await loadCharacters();
-  if (!chars.length) body.innerHTML = `<div class="empty">No characters yet. Tap + to create one, or import a SillyTavern card.</div>`;
+  if (!chars.length) body.innerHTML = `<div class="empty">No characters yet.<br>Pick a ready-made one to start, or tap + to make your own.</div>`;
+  const starter = h(`<div class="pad" style="padding-bottom:0"><button class="${chars.length ? "secondary" : "primary"}" style="width:100%">✨ Add a ready-made character</button></div>`);
+  starter.querySelector("button").onclick = presetSheet;
+  body.append(starter);
   const ul = h(`<ul class="list"></ul>`);
   for (const c of chars) {
     const li = h(`<li class="item">${avatar(c)}<div class="meta"><div class="name">${esc(c.name)} <span class="badge">${c.age}</span></div><div class="desc">${esc(c.tagline || c.occupation || "")}</div></div></li>`);
@@ -237,7 +241,26 @@ async function viewCharacters(body) {
   const fab = h(`<button class="fab" aria-label="New character">+</button>`); fab.onclick = () => editCharacter(null); body.append(fab);
 }
 
-const APPEARANCE = [["height", "Height"], ["body", "Body"], ["skin", "Skin"], ["hair", "Hair"], ["eyes", "Eyes"], ["face", "Face"], ["style", "Clothing style"], ["features", "Distinguishing features"], ["other", "Other"]];
+async function presetSheet() {
+  const [list, mine] = await Promise.all([api("/presets"), loadCharacters()]);
+  const have = new Set(mine.map((c) => c.name));
+  const el = h(`<div><p class="hint">Tap Add, then chat right away. You can edit everything about them afterwards.</p><ul class="list"></ul></div>`);
+  const ul = el.querySelector("ul");
+  for (const p of list) {
+    const li = h(`<li class="item" style="cursor:default">${avatar(p)}<div class="meta"><div class="name">${esc(p.name)} <span class="badge">${p.age}</span></div>
+      <div class="desc" style="white-space:normal">${esc(p.tagline)}</div></div><button class="secondary" ${have.has(p.name) ? "disabled" : ""}>${have.has(p.name) ? "Added" : "Add"}</button></li>`);
+    const b = li.querySelector("button");
+    b.onclick = async () => {
+      b.disabled = true;
+      try { await api(`/presets/${p.key}`, { method: "POST" }); b.textContent = "Added"; toast(`${p.name} added`); if (state.tab === "characters") renderHome(); }
+      catch (x) { b.disabled = false; toast(x.message, true); }
+    };
+    ul.append(li);
+  }
+  openSheet("Ready-made characters", el);
+}
+
+const APPEARANCE = [["hair", "Hair"], ["eyes", "Eyes"], ["body", "Body"], ["style", "Clothing style"], ["height", "Height"], ["skin", "Skin"], ["face", "Face"], ["features", "Distinguishing features"], ["other", "Other"]];
 
 function editCharacter(c, draft = null) {
   const v = draft || c || {};
@@ -249,19 +272,22 @@ function editCharacter(c, draft = null) {
       <div><label>Age (18+)</label><input type="number" name="age" min="18" required value="${esc(v.age ?? "")}"></div></div>
     <div class="grid2"><div><label>Gender</label><input type="text" name="gender" value="${esc(v.gender)}"></div>
       <div><label>Occupation</label><input type="text" name="occupation" value="${esc(v.occupation)}"></div></div>
+    <label>Personality</label><textarea name="personality" placeholder="A few words or sentences: how they act, what they love, what annoys them">${esc(v.personality)}</textarea>
+    <div class="grid2">${APPEARANCE.slice(0, 4).map(([k, l]) => `<div><label>${l}</label><input type="text" data-ap="${k}" value="${esc(ap[k])}"></div>`).join("")}</div>
+    <details class="more" ${draft ? "open" : ""}><summary>More details (optional)</summary>
     <label>Tagline</label><input type="text" name="tagline" value="${esc(v.tagline)}" placeholder="One line that sums them up">
-    <label>Personality</label><textarea name="personality">${esc(v.personality)}</textarea>
     <label>Background</label><textarea name="backstory">${esc(v.backstory)}</textarea>
-    <fieldset><legend>Appearance (used for images later)</legend><div class="grid2">
-      ${APPEARANCE.map(([k, l]) => `<div><label>${l}</label><input type="text" data-ap="${k}" value="${esc(ap[k])}"></div>`).join("")}</div></fieldset>
+    <fieldset><legend>More appearance (used for images later)</legend><div class="grid2">
+      ${APPEARANCE.slice(4).map(([k, l]) => `<div><label>${l}</label><input type="text" data-ap="${k}" value="${esc(ap[k])}"></div>`).join("")}</div></fieldset>
     <fieldset><legend>Their own life (companion mode)</legend>
       <label>Daily routine</label><textarea name="daily_routine" placeholder="e.g. 07:00 gym, 09:00–18:00 work at the studio, evenings at home">${esc(v.daily_routine)}</textarea>
       <label>Interests</label><input type="text" name="interests" value="${esc(v.interests)}">
       <label>Relationship with you</label><textarea name="relationship_to_user">${esc(v.relationship_to_user)}</textarea></fieldset>
     <label>Speech style</label><input type="text" name="speech_style" value="${esc(v.speech_style)}">
     <label>Example dialogue</label><textarea name="example_dialogue" placeholder="{{user}}: ...&#10;{{char}}: ...">${esc(v.example_dialogue)}</textarea>
-    <label>First message</label><textarea name="first_message">${esc(v.first_message)}</textarea>
     <p class="hint">You can use {{char}} and {{user}} in any field.</p>
+    </details>
+    <label>First message</label><textarea name="first_message" placeholder="How they greet you when a chat starts">${esc(v.first_message)}</textarea>
     <div class="row" style="margin-top:16px"><button class="primary grow">Save</button>
       ${!c ? `<label class="secondary" style="margin:0;cursor:pointer;padding:11px 16px;border-radius:10px;border:1px solid var(--line);color:var(--text)">Import card<input type="file" id="imp" accept=".json,.png,image/png,application/json" hidden></label>` : ""}</div>
     ${c ? `<div class="row" style="margin-top:10px"><button type="button" class="secondary grow" id="exp">Export card</button><button type="button" class="danger" id="del">Delete</button></div>` : ""}

@@ -97,3 +97,5 @@ pre.prompt { white-space: pre-wrap; background: var(--bg); padding: 10px; border
 .toast { position: fixed; left: 50%; bottom: calc(90px + var(--safe-bottom)); transform: translateX(-50%); background: var(--panel2);
   border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; z-index: 30; max-width: 90vw; }
 .toast.error { border-color: var(--danger); }
+details.more { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+details.more > summary { color: var(--accent); cursor: pointer; padding: 6px 0; }

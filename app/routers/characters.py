@@ -3,7 +3,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import cards, media
+from .. import cards, media, presets
 from ..auth import current_user, owned_or_404
 from ..db import get_db
 from ..models import Character, Media, Persona, User
@@ -51,6 +51,23 @@ def delete_character(cid: int, user: User = Depends(current_user), db: Session =
     db.delete(c)
     db.commit()
     return {"ok": True}
+
+
+@router.get("/presets")
+def list_presets(user: User = Depends(current_user)):
+    return [{k: p[k] for k in ("key", "name", "age", "gender", "tagline")} for p in presets.PRESETS]
+
+
+@router.post("/presets/{key}", response_model=CharacterOut)
+def add_preset(key: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    p = presets.BY_KEY.get(key)
+    if not p:
+        raise HTTPException(404, "Not found")
+    body = CharacterIn.model_validate({k: v for k, v in p.items() if k != "key"})
+    c = Character(owner_id=user.id, **body.model_dump())
+    db.add(c)
+    db.commit()
+    return c
 
 
 @router.post("/characters/import")
