@@ -72,7 +72,7 @@ def client(tmp_path, monkeypatch):
     crypto.lock()
     llm.transport = httpx.MockTransport(fake_llm_handler)
     FakeLLM.calls = []
-    db.init_engine(f"sqlite:///{tmp_path / 'test.db'}")
+    db.init_engine()  # the app's real default: <data_dir>/companion.db
 
     from fastapi.testclient import TestClient
 

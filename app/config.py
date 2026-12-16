@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     embed_api_key: str = "none"
     embed_model: str = "embed"
 
+    # --- Backups --------------------------------------------------------------
+    backup_enabled: bool = True
+    backup_keep: int = 7  # days
+    # Default: <data_dir>/backups. A different drive protects against disk failure.
+    backup_dir: Path | None = None
+
     # --- Companion mode ----------------------------------------------------
     timezone: str = "Asia/Singapore"  # the character's "real" clock in companion mode
     proactive_enabled: bool = False

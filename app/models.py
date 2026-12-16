@@ -75,6 +75,7 @@ class Character(Base):
     tags: Mapped[list] = mapped_column(EncryptedJSON, default=list)
     # Anything from imported cards we don't model yet (round-trip safety)
     extensions: Mapped[dict] = mapped_column(EncryptedJSON, default=dict)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)  # in Trash
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -97,6 +98,7 @@ class Chat(Base):
     user_turns: Mapped[int] = mapped_column(Integer, default=0)
     last_context: Mapped[dict] = mapped_column(EncryptedJSON, default=dict)  # token breakdown of the last prompt
     last_user_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)  # in Trash
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

@@ -47,11 +47,12 @@ def test_private_text_is_encrypted_on_disk(client, tmp_path):
     chat = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()
     read_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "secret pineapple sentence"}))
     wait_bg()
-    raw = sqlite3.connect(tmp_path / "test.db").execute("select content from messages").fetchall()
+    raw = sqlite3.connect(tmp_path / "data" / "companion.db").execute("select content from messages").fetchall()
+    assert len(raw) >= 3  # greeting, user message, reply
     blob = " ".join(r[0] for r in raw)
     assert "pineapple" not in blob and blob.count("enc1:") == len(raw)
-    names = sqlite3.connect(tmp_path / "test.db").execute("select name, personality from characters").fetchall()
-    assert all("Mira" not in n and "Warm" not in p for n, p in names)
+    names = sqlite3.connect(tmp_path / "data" / "companion.db").execute("select name, personality from characters").fetchall()
+    assert names and all("Mira" not in n and "Warm" not in p for n, p in names)
     keyfile = (tmp_path / "data" / "keycheck.json").read_text()
     assert "correct horse" not in keyfile
 
@@ -294,3 +295,100 @@ def test_scenario_with_own_character(client):
     assert "follow the PREMISE" in system
     names = [c["name"] for c in client.get("/api/characters").json()]
     assert "Hana Mori" not in names
+
+
+# --- Trash, clean-up, backups --------------------------------------------------------
+
+def _png():
+    import struct
+    import zlib
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IEND", b"")
+
+
+def _counts(path):
+    db = sqlite3.connect(path)
+    return {t: db.execute(f"select count(*) from {t}").fetchone()[0]
+            for t in ["chats", "messages", "summaries", "memory_items", "chat_participants", "media", "characters"]}
+
+
+def test_trash_restore_and_purge_leaves_nothing(client, tmp_path):
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    client.post(f"/api/characters/{cid}/avatar", files={"file": ("a.png", _png(), "image/png")})
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    for i in range(2):
+        read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": f"my favourite colour is blue{i}"}))
+        wait_bg()
+
+    # Deleting a character trashes it with its chats; both disappear from lists but are restorable.
+    client.delete(f"/api/characters/{cid}")
+    assert client.get("/api/characters").json() == [] and client.get("/api/chats").json() == []
+    assert client.get(f"/api/chats/{chat_id}").status_code == 404
+    trash = client.get("/api/trash").json()
+    assert len(trash["characters"]) == 1 and len(trash["chats"]) == 1
+    client.post(f"/api/trash/characters/{cid}/restore")
+    assert len(client.get("/api/chats").json()) == 1
+    assert client.get(f"/api/chats/{chat_id}/messages").json()
+
+    # Delete forever: nothing left in any table or on disk.
+    before = _counts(tmp_path / "data" / "companion.db")
+    assert before["messages"] and before["memory_items"] and before["media"]
+    assert list((tmp_path / "data" / "media").glob("*.bin"))
+    client.delete(f"/api/characters/{cid}")
+    client.delete("/api/trash")
+    assert all(v == 0 for v in _counts(tmp_path / "data" / "companion.db").values()), _counts(tmp_path / "data" / "companion.db")
+    assert list((tmp_path / "data" / "media").glob("*.bin")) == []
+
+
+def test_expired_trash_is_purged_and_orphans_swept(client, tmp_path):
+    from datetime import timedelta
+
+    from app import maintenance
+    from app.db import SessionLocal
+    from app.models import Chat, utcnow
+
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    client.delete(f"/api/chats/{chat_id}")
+    (tmp_path / "data" / "media").mkdir(exist_ok=True)
+    (tmp_path / "data" / "media" / "stray.bin").write_bytes(b"x")
+    db = SessionLocal()
+    db.get(Chat, chat_id).deleted_at = utcnow() - timedelta(days=31)
+    db.commit()
+    assert maintenance.purge_expired(db) == 1
+    assert maintenance.sweep_orphans(db) >= 1
+    db.close()
+    assert _counts(tmp_path / "data" / "companion.db")["messages"] == 0
+    assert not (tmp_path / "data" / "media" / "stray.bin").exists()
+    assert client.get("/api/characters").json()  # the character itself wasn't touched
+
+
+def test_daily_backup_is_encrypted_copy_and_pruned(client, tmp_path, monkeypatch):
+    from datetime import date, timedelta
+
+    from app import config, maintenance
+
+    setup_admin(client)
+    r = client.post("/api/characters", json={**SAMPLE_CHAR, "personality": "backup-marker-text"})
+    assert r.status_code == 200, r.text
+    s = config.get_settings()
+    monkeypatch.setattr(s, "data_dir", tmp_path / "data")
+    db_src = tmp_path / "data" / "companion.db"
+    monkeypatch.setattr(type(s), "db_path", property(lambda self: db_src))
+    monkeypatch.setattr(s, "backup_keep", 3)
+    monkeypatch.setattr(s, "backup_dir", tmp_path / "bk")
+    start = date(2026, 1, 1)
+    for i in range(5):
+        maintenance.backup_now(start + timedelta(days=i))
+    folders = sorted(p.name for p in maintenance.backup_dir().iterdir())
+    assert folders == ["2026-01-03", "2026-01-04", "2026-01-05"]
+    snap = maintenance.backup_dir() / "2026-01-05"
+    assert (snap / "keycheck.json").exists()
+    assert b"backup-marker-text" not in (snap / "companion.db").read_bytes()
+    assert sqlite3.connect(snap / "companion.db").execute("select count(*) from characters").fetchone()[0] == 1
+    assert maintenance.backup_now(start + timedelta(days=4)) is None  # once per day

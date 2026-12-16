@@ -355,7 +355,7 @@ function editCharacter(c, draft = null) {
     a.download = `${c.name}.json`; a.click();
   });
   f.querySelector("#del")?.addEventListener("click", async () => {
-    if (!confirm(`Delete ${c.name}? Chats with them will be deleted too.`)) return;
+    if (!confirm(`Move ${c.name} and their chats to the Trash? You can restore them for 30 days.`)) return;
     await api(`/characters/${c.id}`, { method: "DELETE" }); closeSheet(); renderHome();
   });
   openSheet(c ? c.name : draft ? "Imported character" : "New character", f);
@@ -367,6 +367,8 @@ async function viewMe(body) {
     <p>Signed in as <b>${esc(state.me.username)}</b>${state.me.is_admin ? ' <span class="badge">admin</span>' : ""}</p>
     <h3>Your personas</h3><p class="hint">Who you are in the story. The default is used for new chats.</p>
     <ul class="list" id="pl"></ul><button class="secondary" id="np" style="margin-top:10px">Add persona</button>
+    <h3 style="margin-top:28px">Trash</h3><button class="secondary" id="trash">Open Trash</button>
+    <p class="hint">Deleted chats and characters stay here for 30 days, then are removed for good.</p>
     <h3 style="margin-top:28px">Model server</h3><div id="llm" class="hint">Checking…</div>
     ${state.me.is_admin ? `<h3 style="margin-top:28px">Admin</h3><button class="secondary" id="lock">Lock server now</button><p class="hint">Locks all data until the passphrase is entered again.</p>` : ""}
     <div style="height:28px"></div><button class="danger" id="out">Sign out</button></div>`);
@@ -376,10 +378,33 @@ async function viewMe(body) {
     li.onclick = () => editPersona(p); pl.append(li);
   }
   el.querySelector("#np").onclick = () => editPersona(null);
+  el.querySelector("#trash").onclick = trashSheet;
   el.querySelector("#out").onclick = async () => { await api("/logout", { method: "POST" }); state.me = null; boot(); };
   el.querySelector("#lock")?.addEventListener("click", async () => { if (confirm("Lock the server?")) { await api("/lock", { method: "POST" }); boot(); } });
   body.append(el);
   api("/llm/health").then((r) => { el.querySelector("#llm").innerHTML = r.ok ? `Connected to ${esc(r.base_url)}<br>Models: ${esc(r.models.join(", "))}` : `<span style="color:var(--danger)">Can't reach ${esc(r.base_url)}</span>. Is the model server running?`; }).catch(() => {});
+}
+
+async function trashSheet() {
+  const t = await api("/trash");
+  const left = (d) => Math.max(0, t.days - Math.floor((Date.now() - new Date(d).getTime()) / 864e5));
+  const row = (kind, id, name, sub, d) => `<div class="mem" data-kind="${kind}" data-id="${id}"><div class="grow"><b>${esc(name)}</b> <span class="badge">${sub}</span>
+    <div class="hint">${left(d)} days left</div></div><button class="secondary" data-a="restore">Restore</button><button class="icon" data-a="purge" title="Delete forever">🗑</button></div>`;
+  const el = h(`<div>
+    ${!t.chats.length && !t.characters.length ? '<p class="hint">The Trash is empty.</p>' : ""}
+    ${t.characters.length ? `<h3>Characters</h3>${t.characters.map((c) => row("characters", c.id, c.name, c.age, c.deleted_at)).join("")}` : ""}
+    ${t.chats.length ? `<h3>Chats</h3>${t.chats.map((c) => row("chats", c.id, c.title, c.mode, c.deleted_at)).join("")}` : ""}
+    ${t.chats.length || t.characters.length ? '<div style="height:16px"></div><button class="danger" id="empty" style="width:100%">Empty Trash now</button>' : ""}
+    <p class="hint" style="margin-top:14px">Restoring a character also restores the chats deleted with them. Deleting forever removes messages, memories and images completely.</p></div>`);
+  el.onclick = async (e) => {
+    const a = e.target.dataset.a; const r = e.target.closest("[data-kind]");
+    try {
+      if (a === "restore") { await api(`/trash/${r.dataset.kind}/${r.dataset.id}/restore`, { method: "POST" }); toast("Restored"); trashSheet(); }
+      if (a === "purge" && confirm("Delete forever? This can't be undone.")) { await api(`/trash/${r.dataset.kind}/${r.dataset.id}`, { method: "DELETE" }); trashSheet(); }
+      if (e.target.id === "empty" && confirm("Permanently delete everything in the Trash?")) { await api("/trash", { method: "DELETE" }); trashSheet(); }
+    } catch (x) { toast(x.message, true); }
+  };
+  openSheet("Trash", el);
 }
 
 function editPersona(p) {
@@ -496,14 +521,14 @@ function chatMenu(chat, reload) {
     <div class="item" data-v="memory"><div class="meta"><div class="name">Memory</div><div class="desc">Long-term facts and story summaries</div></div></div>
     <div class="item" data-v="context"><div class="meta"><div class="name">Context budget</div><div class="desc">Exactly what the model sees each turn</div></div></div>
     <div class="item" data-v="settings"><div class="meta"><div class="name">Chat settings</div><div class="desc">Title, persona, author's note${chat.mode === "scenario" ? ", premise" : ""}</div></div></div>
-    <div class="item" data-v="delete"><div class="meta"><div class="name" style="color:var(--danger)">Delete chat</div></div></div></div>`);
+    <div class="item" data-v="delete"><div class="meta"><div class="name" style="color:var(--danger)">Move to Trash</div></div></div></div>`);
   el.onclick = async (e) => {
     const v = e.target.closest("[data-v]")?.dataset.v; if (!v) return;
     if (v === "scene") sceneSheet(chat);
     if (v === "memory") memorySheet(chat);
     if (v === "context") contextSheet(chat);
     if (v === "settings") settingsSheet(chat);
-    if (v === "delete" && confirm("Delete this chat and all its memories?")) { await api(`/chats/${chat.id}`, { method: "DELETE" }); closeSheet(); state.tab = "chats"; renderHome(); }
+    if (v === "delete" && confirm("Move this chat to the Trash? You can restore it for 30 days.")) { await api(`/chats/${chat.id}`, { method: "DELETE" }); closeSheet(); state.tab = "chats"; renderHome(); }
   };
   openSheet("Chat", el);
 }

@@ -4,10 +4,10 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import cards, media, presets
+from .. import cards, maintenance, media, presets
 from ..auth import current_user, owned_or_404
 from ..db import get_db
-from ..models import Character, Media, Persona, User
+from ..models import Character, Chat, Media, Persona, User, utcnow
 from ..schemas import CharacterIn, CharacterOut, PersonaIn, PersonaOut
 
 router = APIRouter(prefix="/api", tags=["characters"])
@@ -21,7 +21,8 @@ def _scope(q, model, user: User, all_users: bool):
 
 @router.get("/characters", response_model=list[CharacterOut])
 def list_characters(all_users: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return db.scalars(_scope(select(Character), Character, user, all_users).order_by(Character.updated_at.desc())).all()
+    q = _scope(select(Character), Character, user, all_users).where(Character.deleted_at.is_(None))
+    return db.scalars(q.order_by(Character.updated_at.desc())).all()
 
 
 @router.post("/characters", response_model=CharacterOut)
@@ -48,9 +49,84 @@ def update_character(cid: int, body: CharacterIn, user: User = Depends(current_u
 
 @router.delete("/characters/{cid}")
 def delete_character(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Moves the character, and every chat they're in, to the Trash."""
     c = owned_or_404(db, Character, cid, user)
-    db.delete(c)
+    now = utcnow()
+    c.deleted_at = now
+    for chat_id in maintenance.chats_with_character(db, c.id):
+        chat = db.get(Chat, chat_id)
+        if chat and chat.deleted_at is None:
+            chat.deleted_at = now
     db.commit()
+    return {"ok": True}
+
+
+# --- Trash ---------------------------------------------------------------------
+
+def _trash_scope(model, user: User):
+    q = select(model).where(model.deleted_at.is_not(None))
+    return q if user.is_admin else q.where(model.owner_id == user.id)
+
+
+@router.get("/trash")
+def list_trash(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    chats = db.scalars(_trash_scope(Chat, user).order_by(Chat.deleted_at.desc())).all()
+    chars = db.scalars(_trash_scope(Character, user).order_by(Character.deleted_at.desc())).all()
+    return {
+        "days": maintenance.TRASH_DAYS,
+        "chats": [{"id": c.id, "title": c.title, "mode": c.mode, "deleted_at": c.deleted_at} for c in chats],
+        "characters": [{"id": c.id, "name": c.name, "age": c.age, "deleted_at": c.deleted_at} for c in chars],
+    }
+
+
+@router.post("/trash/chats/{chat_id}/restore")
+def restore_chat(chat_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    chat = owned_or_404(db, Chat, chat_id, user, include_deleted=True)
+    chat.deleted_at = None
+    for p in chat.participants:  # bring back its characters too
+        p.character.deleted_at = None
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/trash/characters/{cid}/restore")
+def restore_character(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = owned_or_404(db, Character, cid, user, include_deleted=True)
+    when = c.deleted_at
+    c.deleted_at = None
+    for chat_id in maintenance.chats_with_character(db, c.id):  # chats trashed along with them
+        chat = db.get(Chat, chat_id)
+        if chat and chat.deleted_at == when:
+            chat.deleted_at = None
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/trash/chats/{chat_id}")
+def purge_chat(chat_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    chat = owned_or_404(db, Chat, chat_id, user, include_deleted=True)
+    if chat.deleted_at is None:
+        raise HTTPException(400, "Move it to the Trash first")
+    maintenance.purge_chats(db, [chat.id])
+    return {"ok": True}
+
+
+@router.delete("/trash/characters/{cid}")
+def purge_character(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = owned_or_404(db, Character, cid, user, include_deleted=True)
+    if c.deleted_at is None:
+        raise HTTPException(400, "Move it to the Trash first")
+    maintenance.purge_characters(db, [c.id])
+    return {"ok": True}
+
+
+@router.delete("/trash")
+def empty_trash(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    chars = [c.id for c in db.scalars(_trash_scope(Character, user)).all()]
+    chats = [c.id for c in db.scalars(_trash_scope(Chat, user)).all()]
+    maintenance.purge_characters(db, chars)
+    maintenance.purge_chats(db, [c for c in chats if db.get(Chat, c)])
+    maintenance.compact(db)
     return {"ok": True}
 
 
@@ -100,7 +176,7 @@ def start_scenario(key: str, body: ScenarioStart | None = None, user: User = Dep
         req = ChatCreate(mode="scenario", character_ids=[lead.id], title=f"{sc['title']} ({lead.name})",
                          premise=sc["premise"], narrator_style=sc["narrator_style"])
         return create_chat(req, user, db)
-    mine = db.scalars(select(Character).where(Character.owner_id == user.id)).all()
+    mine = db.scalars(select(Character).where(Character.owner_id == user.id, Character.deleted_at.is_(None))).all()
     ids = []
     for ck in sc["cast"]:
         spec = presets.character_spec(ck)

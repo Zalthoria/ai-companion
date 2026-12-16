@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import crypto, engine
+from . import crypto, engine, maintenance
 from .config import get_settings
 from .db import init_engine
 from .routers import characters, chats, system
@@ -27,12 +27,12 @@ def configure_logging() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_engine()
-    task = None
+    tasks = [asyncio.create_task(maintenance.maintenance_loop())]
     if get_settings().proactive_enabled:
-        task = asyncio.create_task(engine.proactive_loop())
+        tasks.append(asyncio.create_task(engine.proactive_loop()))
     yield
-    if task:
-        task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 def create_app() -> FastAPI:

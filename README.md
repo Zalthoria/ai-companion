@@ -66,6 +66,13 @@ All settings are in `.env` (see `.env.example`).
 | `AIC_SCENE_TRACKING`, `AIC_FACT_EXTRACTION` | true | Each adds a short model call after every reply. On one GPU, the next reply waits for them. Turn them off to compare speed and coherence. |
 | `AIC_PROACTIVE_ENABLED` | false | Lets companion chats that opted in send a message after 3+ hours of silence. |
 
+## Trash and backups
+
+- **Trash.** Deleting a chat or character moves it to the Trash (Me → Open Trash). You can restore it for 30 days, and then it is removed for good. Deleting a character also trashes its chats, and restoring the character brings them back.
+- **Clean deletes.** "Delete forever" and expired Trash remove the messages, memories, summaries and image files completely. SQLite runs with `secure_delete`, and the database is compacted afterwards. A clean-up pass at startup and every 6 hours also removes any orphaned image files.
+- **Daily backups.** Once a day the app writes `backups/YYYY-MM-DD/` (database, images, key-check file) and keeps the last 7 (`AIC_BACKUP_KEEP`). Backups are exactly as encrypted as the live data. To survive a disk failure, point `AIC_BACKUP_DIR` at another drive.
+- **Restoring a backup.** Stop the server, move the current `companion.db`, `keycheck.json` and `media` out of the data folder, copy the backup's versions in, then start the server and unlock with the passphrase that was in use on that day.
+
 ## Privacy and security notes
 
 - **What's encrypted** (AES-256-GCM, with the key derived by Argon2id): message text, summaries, memories and their embeddings, scene state, character sheets, personas, chat titles and settings, and image files.

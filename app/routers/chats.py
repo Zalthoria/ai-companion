@@ -11,7 +11,7 @@ from ..auth import current_user, owned_or_404
 from ..cards import apply_macros
 from ..db import SessionLocal, get_db
 from ..memory import context, longterm, scene, summarizer
-from ..models import Character, Chat, ChatParticipant, MemoryItem, Message, Persona, Summary, User
+from ..models import Character, Chat, ChatParticipant, MemoryItem, Message, Persona, Summary, User, utcnow
 from ..schemas import ChatCreate, ChatOut, ChatUpdate, EditMessage, MemoryIn, MemoryOut, MessageOut, SendMessage
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
@@ -31,7 +31,7 @@ def _owner_name(db: Session, chat: Chat) -> str:
 
 @router.get("", response_model=list[ChatOut])
 def list_chats(all_users: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    q = select(Chat)
+    q = select(Chat).where(Chat.deleted_at.is_(None))
     if not (all_users and user.is_admin):
         q = q.where(Chat.owner_id == user.id)
     return [_out(c) for c in db.scalars(q.order_by(Chat.updated_at.desc())).all()]
@@ -81,8 +81,9 @@ def update_chat(chat_id: int, body: ChatUpdate, user: User = Depends(current_use
 
 @router.delete("/{chat_id}")
 def delete_chat(chat_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Moves the chat to the Trash (restorable for 30 days)."""
     chat = owned_or_404(db, Chat, chat_id, user)
-    db.delete(chat)
+    chat.deleted_at = utcnow()
     db.commit()
     return {"ok": True}
 

@@ -87,10 +87,10 @@ def can_access(user: User, owner_id: int) -> bool:
     return user.is_admin or user.id == owner_id
 
 
-def owned_or_404(db: Session, model, obj_id: int, user: User):
+def owned_or_404(db: Session, model, obj_id: int, user: User, include_deleted: bool = False):
     obj = db.get(model, obj_id)
     # 404 rather than 403 so ids of other users' rows aren't confirmed to exist.
-    if obj is None or not can_access(user, obj.owner_id):
+    if obj is None or not can_access(user, obj.owner_id) or (not include_deleted and getattr(obj, "deleted_at", None)):
         raise HTTPException(404, "Not found")
     return obj
 
