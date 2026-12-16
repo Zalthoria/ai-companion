@@ -128,12 +128,14 @@ function renderUnlock() {
   $app.innerHTML = "";
   const el = h(`<div class="scroll"><form class="center-card">
     <h1>Locked</h1><p class="hint">The server restarted. Enter the encryption passphrase to unlock your data.</p>
-    <label>Passphrase</label><input type="password" name="passphrase" required autocomplete="current-password" autofocus>
+    <input type="text" name="username" value="encryption passphrase" autocomplete="username" readonly tabindex="-1" aria-hidden="true" style="position:absolute;opacity:0;height:0;width:0;pointer-events:none">
+    <label>Passphrase</label><input type="password" name="passphrase" id="unlock-pass" required autocomplete="current-password" autofocus>
+    <p class="hint">Tip: let your phone's password manager save this (it's stored as "encryption passphrase", separate from your login), then unlocking is one fingerprint tap.</p>
     <div style="height:14px"></div><button class="primary" style="width:100%">Unlock</button><div class="err"></div></form></div>`);
   const f = el.querySelector("form");
   f.onsubmit = async (e) => {
     e.preventDefault(); const b = f.querySelector("button"); b.disabled = true; b.textContent = "Unlocking…";
-    try { await api("/unlock", { method: "POST", body: { passphrase: f.passphrase.value } }); f.reset(); await boot(); }
+    try { await api("/unlock", { method: "POST", body: { passphrase: f.passphrase.value } }); await boot(); }
     catch (x) { f.querySelector(".err").textContent = x.message; b.disabled = false; b.textContent = "Unlock"; }
   };
   $app.append(el);
