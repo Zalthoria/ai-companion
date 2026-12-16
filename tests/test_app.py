@@ -1,0 +1,237 @@
+import sqlite3
+
+from app import crypto
+from app.schemas import CharacterIn, find_minor_signals
+from tests.conftest import SAMPLE_CHAR, FakeLLM, read_sse, setup_admin, wait_bg
+
+
+# --- Validation ---------------------------------------------------------------
+
+def test_age_under_18_rejected(client):
+    setup_admin(client)
+    r = client.post("/api/characters", json={**SAMPLE_CHAR, "age": 17})
+    assert r.status_code == 422
+    assert "18" in r.text
+
+
+def test_minor_description_rejected(client):
+    setup_admin(client)
+    r = client.post("/api/characters", json={**SAMPLE_CHAR, "backstory": "She is 16 and in school."})
+    assert r.status_code == 422
+
+
+def test_minor_signal_false_positives_avoided():
+    assert find_minor_signals("She has a 5-year-old brother and a 9 year old cat.") == []
+    assert find_minor_signals("Her height is 165 cm and she is 29.") == []
+    assert find_minor_signals("She left home 15 years ago.") == []
+    assert find_minor_signals("I'm 17") != []
+    assert find_minor_signals("a 16-year-old student") != []
+    CharacterIn.model_validate({**SAMPLE_CHAR})
+
+
+# --- Locking & encryption -----------------------------------------------------
+
+def test_locked_until_unlocked(client, tmp_path):
+    setup_admin(client)
+    assert client.post("/api/characters", json=SAMPLE_CHAR).status_code == 200
+    crypto.lock()
+    assert client.get("/api/characters").status_code == 423
+    assert client.post("/api/unlock", json={"passphrase": "wrong wrong wrong"}).status_code == 401
+    assert client.post("/api/unlock", json={"passphrase": "correct horse battery staple"}).status_code == 200
+    assert client.get("/api/characters").json()[0]["name"] == "Mira"
+
+
+def test_private_text_is_encrypted_on_disk(client, tmp_path):
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    chat = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()
+    read_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "secret pineapple sentence"}))
+    wait_bg()
+    raw = sqlite3.connect(tmp_path / "test.db").execute("select content from messages").fetchall()
+    blob = " ".join(r[0] for r in raw)
+    assert "pineapple" not in blob and blob.count("enc1:") == len(raw)
+    names = sqlite3.connect(tmp_path / "test.db").execute("select name, personality from characters").fetchall()
+    assert all("Mira" not in n and "Warm" not in p for n, p in names)
+    keyfile = (tmp_path / "data" / "keycheck.json").read_text()
+    assert "correct horse" not in keyfile
+
+
+def test_setup_rejects_same_passphrase_and_password(client):
+    r = client.post("/api/setup", json={"passphrase": "samesamesame1", "username": "admin", "password": "samesamesame1"})
+    assert r.status_code == 400
+
+
+# --- Access control -----------------------------------------------------------
+
+def test_users_cannot_see_each_other_but_admin_can(client, monkeypatch):
+    from app import config
+
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    client.post("/api/logout")
+
+    monkeypatch.setattr(config.get_settings(), "allow_registration", True)
+    assert client.post("/api/register", json={"username": "other", "password": "password123"}).status_code == 200
+    assert client.get(f"/api/chats/{chat_id}").status_code == 404
+    assert client.get(f"/api/chats/{chat_id}/memories").status_code == 404
+    assert client.get(f"/api/characters/{cid}").status_code == 404
+    assert client.get("/api/chats?all_users=true").json() == []
+    client.post("/api/logout")
+
+    client.post("/api/login", json={"username": "admin", "password": "hunter2hunter2"})
+    assert client.get(f"/api/chats/{chat_id}/messages").status_code == 200
+
+
+# --- Chat + memory pipeline ---------------------------------------------------
+
+def test_chat_turn_scene_facts_and_context(client):
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    chat = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()
+    msgs = client.get(f"/api/chats/{chat['id']}/messages").json()
+    assert msgs[0]["role"] == "assistant" and "{{user}}" not in msgs[0]["content"]
+
+    events = read_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi Mira, my favourite genre is mystery."}))
+    assert any("delta" in e for e in events) and any("done" in e for e in events)
+    wait_bg()
+
+    c = client.get(f"/api/chats/{chat['id']}").json()
+    assert c["scene"]["location"] == "a quiet bookshop"
+    mems = client.get(f"/api/chats/{chat['id']}/memories").json()
+    assert any("mystery" in m["content"] for m in mems)
+
+    ctx = client.get(f"/api/chats/{chat['id']}/context").json()
+    system = ctx["messages"][0]["content"]
+    assert "## Mira" in system and "Age: 27" in system and "# SCENE" in system and "mystery" in system
+    assert ctx["messages"][-1]["role"] == "user" and "You are Mira, talking with admin" in ctx["messages"][-1]["content"]
+
+
+def test_long_chat_gets_summarised_and_identity_stays_pinned(client):
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    filler = "We kept talking about the weather and the shop and nothing in particular. " * 6
+    for i in range(14):
+        read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": f"Turn {i}. {filler}"}))
+        wait_bg()
+    sums = client.get(f"/api/chats/{chat_id}/summaries").json()
+    assert sums, "expected rolling summaries"
+    ctx = client.get(f"/api/chats/{chat_id}/context").json()
+    st = ctx["stats"]
+    assert st["total"] <= st["context_size"] - st["reply_reserved"]
+    assert st["history_dropped_unsummarised"] == 0
+    system = ctx["messages"][0]["content"]
+    assert "## Mira" in system and "# STORY SO FAR" in system
+
+
+def test_regenerate_and_edit(client):
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": "hello"}))
+    wait_bg()
+    before = client.get(f"/api/chats/{chat_id}/messages").json()
+    read_sse(client.post(f"/api/chats/{chat_id}/regenerate"))
+    wait_bg()
+    after = client.get(f"/api/chats/{chat_id}/messages").json()
+    assert len(after) == len(before) and after[-1]["id"] != before[-1]["id"]
+    uid = [m for m in after if m["role"] == "user"][0]["id"]
+    assert client.put(f"/api/chats/{chat_id}/messages/{uid}", json={"content": "hello again"}).json()["content"] == "hello again"
+
+
+def test_scenario_mode_multi_character(client):
+    setup_admin(client)
+    a = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    b = client.post("/api/characters", json={**SAMPLE_CHAR, "name": "Theo", "age": 31, "first_message": ""}).json()["id"]
+    r = client.post("/api/chats", json={"mode": "scenario", "character_ids": [a, b], "premise": "A storm traps everyone in the bookshop overnight."})
+    assert r.status_code == 200
+    chat_id = r.json()["id"]
+    ev = read_sse(client.post(f"/api/chats/{chat_id}/continue"))
+    assert any("done" in e for e in ev)
+    ctx = client.get(f"/api/chats/{chat_id}/context").json()["messages"][0]["content"]
+    assert "narrator" in ctx and "## Theo" in ctx and "storm" in ctx
+
+
+def test_companion_needs_exactly_one_character(client):
+    setup_admin(client)
+    a = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    assert client.post("/api/chats", json={"mode": "companion", "character_ids": [a, a]}).status_code == 422
+
+
+# --- Cards ------------------------------------------------------------------------
+
+def test_card_import_png_and_json(client):
+    import base64
+    import json
+    import struct
+    import zlib
+
+    setup_admin(client)
+    card = {"spec": "chara_card_v2", "data": {"name": "Rowan", "description": "A travelling cartographer.", "personality": "Calm",
+                                                "first_mes": "Hello {{user}}.", "mes_example": "", "scenario": "", "tags": ["fantasy"]}}
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + \
+        chunk(b"tEXt", b"chara\x00" + base64.b64encode(json.dumps(card).encode())) + chunk(b"IEND", b"")
+    r = client.post("/api/characters/import", files={"file": ("rowan.png", png, "image/png")})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["name"] == "Rowan" and d["age"] is None and d["warnings"]
+
+    # Round trip through our own export keeps the age.
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    exported = client.get(f"/api/characters/{cid}/export").json()
+    r = client.post("/api/characters/import", files={"file": ("mira.json", json.dumps(exported).encode(), "application/json")})
+    assert r.json()["age"] == 27 and r.json()["appearance"]["hair"] == "short auburn bob"
+
+
+def test_avatar_is_encrypted_and_private(client, tmp_path, monkeypatch):
+    import struct
+    import zlib
+
+    from app import config
+
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IEND", b"")
+    c = client.post(f"/api/characters/{cid}/avatar", files={"file": ("a.png", png, "image/png")}).json()
+    mid = c["avatar_media_id"]
+    assert client.get(f"/api/media/{mid}").content == png
+    on_disk = (tmp_path / "data" / "media" / f"{mid}.bin").read_bytes()
+    assert on_disk != png and not on_disk.startswith(b"\x89PNG")
+    client.post("/api/logout")
+    assert client.get(f"/api/media/{mid}").status_code == 401
+    monkeypatch.setattr(config.get_settings(), "allow_registration", True)
+    client.post("/api/register", json={"username": "other", "password": "password123"})
+    assert client.get(f"/api/media/{mid}").status_code == 404
+
+
+def test_proactive_message(client):
+    import asyncio
+    from datetime import timedelta
+
+    from app import engine
+    from app.db import SessionLocal
+    from app.models import Chat, utcnow
+
+    setup_admin(client)
+    cid = client.post("/api/characters", json=SAMPLE_CHAR).json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid], "proactive": True}).json()["id"]
+    read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": "talk later"}))
+    wait_bg()
+    db = SessionLocal()
+    db.get(Chat, chat_id).last_user_at = utcnow() - timedelta(hours=5)
+    db.commit()
+    db.close()
+    assert asyncio.run(engine.proactive_tick()) == 1
+    assert asyncio.run(engine.proactive_tick()) == 0  # doesn't nag twice
+    msgs = client.get(f"/api/chats/{chat_id}/messages").json()
+    assert msgs[-1]["proactive"] is True
+    assert any("has not written for" in str(c["messages"]) for c in FakeLLM.calls)

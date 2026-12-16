@@ -1,0 +1,12 @@
+# Never commit app data (it also lives outside the repo by default)
+data/
+*.db
+*.db-*
+keycheck.json
+media/
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
