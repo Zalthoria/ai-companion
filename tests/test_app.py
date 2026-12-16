@@ -235,3 +235,17 @@ def test_proactive_message(client):
     msgs = client.get(f"/api/chats/{chat_id}/messages").json()
     assert msgs[-1]["proactive"] is True
     assert any("has not written for" in str(c["messages"]) for c in FakeLLM.calls)
+
+
+def test_summary_trigger_adapts_to_small_context(monkeypatch):
+    from app import config
+    from app.memory.summarizer import effective_trigger
+
+    config.get_settings.cache_clear()
+    monkeypatch.setenv("AIC_CONTEXT_SIZE", "8192")
+    monkeypatch.setenv("AIC_SUMMARIZE_TRIGGER_TOKENS", "6000")
+    assert effective_trigger() < 3000
+    monkeypatch.setenv("AIC_CONTEXT_SIZE", "32768")
+    config.get_settings.cache_clear()
+    assert effective_trigger() == 6000
+    config.get_settings.cache_clear()

@@ -16,6 +16,15 @@ from .context import ChatCast, summarized_upto
 log = logging.getLogger("aic.summary")
 
 
+def effective_trigger() -> int:
+    """Summarise well before history would overflow, even if the configured
+    trigger is too high for a small context (e.g. 8k on Ollama)."""
+    s = get_settings()
+    # Rough room left for verbatim history after the fixed parts (~1500 for sheet + scene).
+    room = s.context_size - s.max_reply_tokens - s.budget_summaries - s.budget_memories - 1500
+    return max(500, min(s.summarize_trigger_tokens, int(room * 0.7)))
+
+
 async def maybe_summarize(db: Session, cast: ChatCast, keep_recent: int | None = None) -> bool:
     """Summarise one chunk if unsummarised history is over the trigger. Returns True if it did."""
     s = get_settings()
@@ -26,7 +35,7 @@ async def maybe_summarize(db: Session, cast: ChatCast, keep_recent: int | None =
         select(Message).where(Message.chat_id == chat.id, Message.id > after, Message.role != "system").order_by(Message.id)
     ).all()
     pending_tokens = sum(m.token_count or tokens.count(m.content) for m in pending)
-    if pending_tokens <= s.summarize_trigger_tokens or len(pending) <= keep_recent:
+    if pending_tokens <= effective_trigger() or len(pending) <= keep_recent:
         return False
 
     chunk = pending[: min(s.summarize_chunk_messages, len(pending) - keep_recent)]
