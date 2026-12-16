@@ -1,6 +1,6 @@
 // Caches only the app shell so it opens fast and installs as an app.
 // API responses (your chats, memories, images) are never cached here.
-const CACHE = "aic-shell-v6";
+const CACHE = "aic-shell-v7";
 const SHELL = ["/", "/static/style.css", "/static/app.js", "/static/icons/icon.svg", "/static/icons/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

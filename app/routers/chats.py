@@ -185,6 +185,30 @@ def delete_message(chat_id: int, mid: int, user: User = Depends(current_user), d
     return {"ok": True}
 
 
+@router.post("/{chat_id}/suggestions")
+async def suggest_replies(chat_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Three possible next lines for the user, written by the local model. Nothing is saved."""
+    from ..memory import prompts
+
+    chat = owned_or_404(db, Chat, chat_id, user)
+    async with engine.chat_lock(chat_id):
+        cast = context.load_cast(db, chat, _owner_name(db, chat))
+        built = await context.build_prompt(db, cast, prompts.SUGGEST_REPLIES.format(user=cast.user_name))
+        try:
+            raw = await llm.complete(built.messages, max_tokens=350, temperature=0.9, json_mode=True)
+        except llm.LLMError as e:
+            raise HTTPException(502, str(e)) from e
+    data = llm.parse_json(raw)
+    replies = data.get("replies") if isinstance(data, dict) else data if isinstance(data, list) else None
+    if not replies:
+        # Fall back to one suggestion per non-empty line if the model ignored the JSON format.
+        replies = [ln.strip(" -•\t") for ln in raw.splitlines() if ln.strip(" -•\t")]
+    out = [str(r).strip()[:400] for r in replies if str(r).strip()][:3]
+    if not out:
+        raise HTTPException(502, "The model didn't return any suggestions. Try again.")
+    return {"replies": out}
+
+
 # --- Memory inspection --------------------------------------------------------
 
 @router.get("/{chat_id}/memories", response_model=list[MemoryOut])

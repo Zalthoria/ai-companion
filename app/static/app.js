@@ -444,9 +444,26 @@ async function openChat(chatId, autoStart = false) {
     <button class="icon" id="menu" aria-label="Chat menu">⋯</button></div>`);
   const list = h(`<div class="messages"></div>`);
   const status = h(`<div class="status-line hidden"></div>`);
-  const comp = h(`<form class="composer"><textarea rows="1" placeholder="Message" enterkeyhint="send"></textarea><button class="primary" aria-label="Send">➤</button></form>`);
-  $app.append(top, list, status, comp);
-  const ta = comp.querySelector("textarea"), sendBtn = comp.querySelector("button");
+  const chips = h(`<div class="chips hidden"></div>`);
+  const comp = h(`<form class="composer"><button type="button" class="secondary idea" aria-label="Suggest replies">💡</button><textarea rows="1" placeholder="Message" enterkeyhint="send"></textarea><button class="primary" aria-label="Send">➤</button></form>`);
+  $app.append(top, list, status, chips, comp);
+  const ta = comp.querySelector("textarea"), sendBtn = comp.querySelector("button.primary"), ideaBtn = comp.querySelector(".idea");
+  ideaBtn.onclick = async () => {
+    if (busy) return;
+    ideaBtn.disabled = true; chips.classList.remove("hidden"); chips.innerHTML = `<span class="hint">Thinking of replies…</span>`;
+    try {
+      const { replies } = await api(`/chats/${chatId}/suggestions`, { method: "POST" });
+      chips.innerHTML = "";
+      for (const r of replies) {
+        const c = h(`<button type="button" class="chip">${fmt(r)}</button>`);
+        c.onclick = () => { ta.value = r; ta.dispatchEvent(new Event("input")); ta.focus(); chips.classList.add("hidden"); };
+        chips.append(c);
+      }
+      const x = h(`<button type="button" class="chip close" aria-label="Hide suggestions">✕</button>`);
+      x.onclick = () => chips.classList.add("hidden"); chips.append(x);
+    } catch (e) { chips.classList.add("hidden"); toast(e.message, true); }
+    finally { ideaBtn.disabled = false; }
+  };
   let busy = false, messages = [];
 
   const setWhere = (c) => { top.querySelector("#where").textContent = [c.scene?.location, c.scene?.mood].filter(Boolean).join(" · "); };
@@ -494,7 +511,7 @@ async function openChat(chatId, autoStart = false) {
 
   async function run(path, body, replaceLast = false) {
     if (busy) return;
-    busy = true; sendBtn.disabled = true;
+    busy = true; sendBtn.disabled = true; chips.classList.add("hidden");
     list.querySelectorAll(".msg-actions, .empty").forEach((x) => x.remove());
     if (replaceLast) { list.lastElementChild?.remove(); messages.pop(); }
     if (body) { const um = { id: -1, role: "user", content: body.content }; messages.push(um); list.append(bubble(um)); }

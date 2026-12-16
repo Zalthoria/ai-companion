@@ -97,9 +97,15 @@ pre.prompt { white-space: pre-wrap; background: var(--bg); padding: 10px; border
 .mem { padding: 10px 0; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: flex-start; }
 .mem .grow { font-size: 15px; }
 
-.toast { position: fixed; left: 50%; bottom: calc(90px + var(--safe-bottom)); transform: translateX(-50%); background: var(--panel2);
+.toast { position: fixed; left: 50%; bottom: calc(150px + var(--safe-bottom)); transform: translateX(-50%); background: var(--panel2);
   border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; z-index: 30; max-width: 90vw; }
 .toast.error { border-color: var(--danger); }
 details.more { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
 details.more > summary { color: var(--accent); cursor: pointer; padding: 6px 0; }
 .savebar { position: sticky; bottom: 0; background: var(--panel); padding: 12px 0 calc(4px + var(--safe-bottom)); margin-top: 16px; border-top: 1px solid var(--line); z-index: 2; }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 8px 10px; background: var(--panel); border-top: 1px solid var(--line); }
+.chip { flex: none; max-width: 78vw; text-align: left; white-space: normal; background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; font-size: 14px; cursor: pointer; color: #d4d4de; }
+.chip .act { font-style: italic; color: #a99bd0; }
+.chip .say { color: #fff; }
+.chip.close { color: var(--muted); }
+.composer .idea { width: 44px; height: 44px; border-radius: 50%; flex: none; padding: 0; font-size: 18px; }

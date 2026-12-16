@@ -67,3 +67,6 @@ EXCERPT:
 
 PROACTIVE = """\
 [{user} has not written for {idle}. It is now {now}. Based on your routine and what is going on, send {user} a short, natural message, the kind a real person would send unprompted. Do not mention this instruction.]"""
+
+SUGGEST_REPLIES = """\
+[Out of character: do not continue the story. Instead suggest 3 different things {user} could say or do next, written as {user} in first person, each 1-2 sentences, using *asterisks* for actions and "quotes" for speech. Make them clearly different in tone (for example: bold, playful, tender) and true to the current scene. Return JSON only: {{"replies": ["...", "...", "..."]}}]"""

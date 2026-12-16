@@ -30,7 +30,9 @@ def fake_llm_handler(request: httpx.Request) -> httpx.Response:
     msgs = body["messages"]
     last = msgs[-1]["content"]
     FakeLLM.calls.append(body)
-    if "scene state" in last:
+    if "suggest 3 different things" in last:
+        content = json.dumps({"replies": ["*waves* \"Hi!\"", "\"Tell me more.\"", "*smiles quietly*"]})
+    elif "scene state" in last:
         prev = json.loads(last.split("PREVIOUS STATE:\n", 1)[1].split("\n\nLATEST EXCHANGE", 1)[0] or "{}")
         prev.update({"location": "a quiet bookshop", "mood": "friendly", "sees": "Shelves of old books in warm lamplight."})
         content = json.dumps(prev)

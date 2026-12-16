@@ -392,3 +392,13 @@ def test_daily_backup_is_encrypted_copy_and_pruned(client, tmp_path, monkeypatch
     assert b"backup-marker-text" not in (snap / "companion.db").read_bytes()
     assert sqlite3.connect(snap / "companion.db").execute("select count(*) from characters").fetchone()[0] == 1
     assert maintenance.backup_now(start + timedelta(days=4)) is None  # once per day
+
+
+def test_suggested_replies(client):
+    setup_admin(client)
+    cid = client.post("/api/presets/mira").json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    n_before = len(client.get(f"/api/chats/{chat_id}/messages").json())
+    r = client.post(f"/api/chats/{chat_id}/suggestions")
+    assert r.status_code == 200 and len(r.json()["replies"]) == 3
+    assert len(client.get(f"/api/chats/{chat_id}/messages").json()) == n_before  # nothing saved
