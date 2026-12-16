@@ -59,26 +59,44 @@ def add_message(db: Session, chat: Chat, role: str, content: str, character_id=N
 
 
 async def generate_reply(db: Session, chat: Chat, user_fallback_name: str, extra_instruction: str | None = None,
-                         proactive: bool = False) -> AsyncIterator[dict]:
-    """Stream events: {"delta": str} ... then {"done": message_id, "stats": {...}}.
+                         proactive: bool = False, continue_message: Message | None = None) -> AsyncIterator[dict]:
+    """Stream events: {"delta": str} ... then {"done": message_id, "truncated": bool}.
+    With continue_message, the new text is appended to that (cut-off) message.
     Caller must hold chat_lock(chat.id)."""
+    from .memory import prompts
+
     cast = context.load_cast(db, chat, user_fallback_name)
+    if continue_message is not None:
+        extra_instruction = prompts.CONTINUE
     built = await context.build_prompt(db, cast, extra_instruction)
     chat.last_context = built.stats
     db.commit()
     yield {"stats": built.stats}
 
     parts: list[str] = []
-    async for delta in llm.stream_chat(built.messages, stop=_stop_strings(cast)):
+    meta: dict = {}
+    async for delta in llm.stream_chat(built.messages, stop=_stop_strings(cast), meta=meta, max_tokens=context.reply_tokens(chat)):
         parts.append(delta)
         yield {"delta": delta}
+    truncated = meta.get("finish_reason") == "length"
     text = _clean_reply("".join(parts), cast)
     if not text:
         yield {"error": "The model returned an empty reply."}
         return
+    if continue_message is not None:
+        prev = continue_message.content
+        sep = "" if prev.endswith((" ", "\n")) or text.startswith((" ", ",", ".", "!", "?", ";", ":")) else " "
+        continue_message.content = prev + sep + text
+        continue_message.token_count = tokens.count(continue_message.content)
+        continue_message.truncated = truncated
+        db.commit()
+        yield {"done": continue_message.id, "truncated": truncated}
+        return
     char_id = cast.lead.id if chat.mode == "companion" else None
     msg = add_message(db, chat, "assistant", text, character_id=char_id, proactive=proactive)
-    yield {"done": msg.id}
+    msg.truncated = truncated
+    db.commit()
+    yield {"done": msg.id, "truncated": truncated}
 
 
 async def post_turn(chat_id: int, user_fallback_name: str) -> None:

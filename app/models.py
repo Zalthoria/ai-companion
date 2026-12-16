@@ -95,6 +95,7 @@ class Chat(Base):
     # Per-chat extra instructions ("author's note"), injected near the end.
     author_note: Mapped[str] = mapped_column(EncryptedText, default="")
     proactive: Mapped[bool] = mapped_column(Boolean, default=False)
+    reply_length: Mapped[str | None] = mapped_column(String(10), nullable=True, default="medium")  # short | medium | long
     user_turns: Mapped[int] = mapped_column(Integer, default=0)
     last_context: Mapped[dict] = mapped_column(EncryptedJSON, default=dict)  # token breakdown of the last prompt
     last_user_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -128,6 +129,7 @@ class Message(Base):
     # Which character spoke (companion mode) or null for narrator/user.
     character_id: Mapped[int | None] = mapped_column(ForeignKey("characters.id", ondelete="SET NULL"), nullable=True)
     proactive: Mapped[bool] = mapped_column(Boolean, default=False)
+    truncated: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)  # hit the length cap
     # Snapshot of what the character "saw" when writing this message. This is
     # the seam for scene-aware image generation later.
     scene_snapshot: Mapped[dict] = mapped_column(EncryptedJSON, default=dict)

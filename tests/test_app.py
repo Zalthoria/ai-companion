@@ -402,3 +402,24 @@ def test_suggested_replies(client):
     r = client.post(f"/api/chats/{chat_id}/suggestions")
     assert r.status_code == 200 and len(r.json()["replies"]) == 3
     assert len(client.get(f"/api/chats/{chat_id}/messages").json()) == n_before  # nothing saved
+
+
+def test_cut_off_reply_can_be_continued_and_length_setting(client):
+    setup_admin(client)
+    cid = client.post("/api/presets/mira").json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    ev = read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": "LONGTEST tell me a story"}))
+    wait_bg()
+    assert any(e.get("truncated") for e in ev)
+    last = client.get(f"/api/chats/{chat_id}/messages").json()[-1]
+    assert last["truncated"] is True
+    read_sse(client.post(f"/api/chats/{chat_id}/messages/{last['id']}/continue"))
+    wait_bg()
+    msgs = client.get(f"/api/chats/{chat_id}/messages").json()
+    assert msgs[-1]["id"] == last["id"] and msgs[-1]["truncated"] is False
+    assert msgs[-1]["content"].startswith("This reply goes on and on and") and len(msgs[-1]["content"]) > len(last["content"])
+
+    assert client.patch(f"/api/chats/{chat_id}", json={"reply_length": "short"}).json()["reply_length"] == "short"
+    ctx = client.get(f"/api/chats/{chat_id}/context").json()
+    assert "one to three sentences" in ctx["messages"][-1]["content"]
+    assert client.patch(f"/api/chats/{chat_id}", json={"reply_length": "huge"}).status_code == 422

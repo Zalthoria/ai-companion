@@ -70,3 +70,11 @@ PROACTIVE = """\
 
 SUGGEST_REPLIES = """\
 [Out of character: do not continue the story. Instead suggest 3 different things {user} could say or do next, written as {user} in first person, each 1-2 sentences, using *asterisks* for actions and "quotes" for speech. Make them clearly different in tone (for example: bold, playful, tender) and true to the current scene. Return JSON only: {{"replies": ["...", "...", "..."]}}]"""
+
+REPLY_LENGTH = {
+    "short": "Keep this reply short: one to three sentences.",
+    "medium": "Keep this reply to one or two short paragraphs.",
+    "long": "A longer, detailed reply is welcome here (several paragraphs).",
+}
+
+CONTINUE = "[Continue your previous message from exactly where it stopped, mid-sentence if needed. Do not repeat anything already written and do not start a new turn.]"

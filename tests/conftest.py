@@ -49,9 +49,13 @@ def fake_llm_handler(request: httpx.Request) -> httpx.Response:
         user_line = last.split("\n\n")[-1][:60]
         content = f"Mira replies to: {user_line}"
 
+    finish = "stop"
+    if "LONGTEST" in json.dumps(msgs) and "Continue your previous message" not in last:
+        content, finish = "This reply goes on and on and", "length"
     if body.get("stream"):
         chunks = [content[i : i + 7] for i in range(0, len(content), 7)]
-        sse = "".join(f"data: {json.dumps({'choices': [{'delta': {'content': c}}]})}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        sse = "".join(f"data: {json.dumps({'choices': [{'delta': {'content': c}}]})}\n\n" for c in chunks)
+        sse += f"data: {json.dumps({'choices': [{'delta': {}, 'finish_reason': finish}]})}\n\n" + "data: [DONE]\n\n"
         return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
     return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": content}}]})
 

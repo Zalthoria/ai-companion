@@ -48,8 +48,9 @@ def _sampling(**overrides) -> dict:
     return body
 
 
-async def stream_chat(messages: list[dict], stop: list[str] | None = None, **overrides) -> AsyncIterator[str]:
-    """Yield text deltas of a streamed chat completion."""
+async def stream_chat(messages: list[dict], stop: list[str] | None = None, meta: dict | None = None, **overrides) -> AsyncIterator[str]:
+    """Yield text deltas of a streamed chat completion. If `meta` is given, it
+    receives "finish_reason" ("length" means the reply hit max_tokens)."""
     s = get_settings()
     body = _sampling(**overrides) | {"messages": messages, "stream": True}
     if stop:
@@ -75,6 +76,8 @@ async def stream_chat(messages: list[dict], stop: list[str] | None = None, **ove
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
+                    if meta is not None and choices[0].get("finish_reason"):
+                        meta["finish_reason"] = choices[0]["finish_reason"]
                     delta = choices[0].get("delta", {}).get("content") or ""
                     if delta:
                         n_chars += len(delta)

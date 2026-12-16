@@ -501,6 +501,12 @@ async function openChat(chatId, autoStart = false) {
     messages = await api(`/chats/${chatId}/messages?limit=200`);
     list.innerHTML = "";
     messages.forEach((m) => list.append(bubble(m)));
+    const lastMsg = messages[messages.length - 1];
+    if (lastMsg?.truncated && lastMsg.role === "assistant") {
+      const c = h(`<div class="msg-actions" style="align-self:flex-start"><button class="secondary">Continue ▸</button><span class="hint" style="align-self:center">The reply hit the length limit.</span></div>`);
+      c.querySelector("button").onclick = () => run(`/chats/${chatId}/messages/${lastMsg.id}/continue`, null, false, lastMsg);
+      list.append(c);
+    }
     list.scrollTop = list.scrollHeight;
     if (!messages.length && chat.mode === "scenario") {
       const b = h(`<div class="empty">The story hasn't started.<br><br><button class="primary">Begin</button></div>`);
@@ -509,15 +515,16 @@ async function openChat(chatId, autoStart = false) {
     }
   }
 
-  async function run(path, body, replaceLast = false) {
+  async function run(path, body, replaceLast = false, extend = null) {
     if (busy) return;
     busy = true; sendBtn.disabled = true; chips.classList.add("hidden");
     list.querySelectorAll(".msg-actions, .empty").forEach((x) => x.remove());
     if (replaceLast) { list.lastElementChild?.remove(); messages.pop(); }
     if (body) { const um = { id: -1, role: "user", content: body.content }; messages.push(um); list.append(bubble(um)); }
-    const live = bubble({ id: -2, role: "assistant", content: "", character_id: lead?.id });
-    live.classList.add("streaming"); list.append(live); list.scrollTop = list.scrollHeight;
-    let text = "";
+    let live, text = "";
+    if (extend) { live = list.querySelector(`.msg[data-id="${extend.id}"]`); text = extend.content + " "; }
+    else { live = bubble({ id: -2, role: "assistant", content: "", character_id: lead?.id }); list.append(live); }
+    live.classList.add("streaming"); list.scrollTop = list.scrollHeight;
     try {
       await stream(path, body, (ev) => {
         if (ev.status) { status.textContent = ev.status; status.classList.remove("hidden"); }
@@ -549,7 +556,7 @@ function chatMenu(chat, reload) {
     <div class="item" data-v="scene"><div class="meta"><div class="name">Scene</div><div class="desc">Where you are, who's there, what they see</div></div></div>
     <div class="item" data-v="memory"><div class="meta"><div class="name">Memory</div><div class="desc">Long-term facts and story summaries</div></div></div>
     <div class="item" data-v="context"><div class="meta"><div class="name">Context budget</div><div class="desc">Exactly what the model sees each turn</div></div></div>
-    <div class="item" data-v="settings"><div class="meta"><div class="name">Chat settings</div><div class="desc">Title, persona, author's note${chat.mode === "scenario" ? ", premise" : ""}</div></div></div>
+    <div class="item" data-v="settings"><div class="meta"><div class="name">Chat settings</div><div class="desc">Reply length, title, persona, author's note${chat.mode === "scenario" ? ", premise" : ""}</div></div></div>
     <div class="item" data-v="delete"><div class="meta"><div class="name" style="color:var(--danger)">Move to Trash</div></div></div></div>`);
   el.onclick = async (e) => {
     const v = e.target.closest("[data-v]")?.dataset.v; if (!v) return;
@@ -636,6 +643,8 @@ async function settingsSheet(chat) {
     ${chat.mode === "scenario" ? `<label>Premise</label><textarea name="premise">${esc(chat.premise)}</textarea>
       <label>Narration style</label><input type="text" name="narrator_style" value="${esc(chat.narrator_style)}">` :
       `<label class="row" style="color:var(--text)"><input type="checkbox" name="proactive" ${chat.proactive ? "checked" : ""}> Let them message me first sometimes</label>`}
+    <label>Reply length</label><select name="reply_length">
+      ${[["short", "Short (a few sentences)"], ["medium", "Normal (a paragraph or two)"], ["long", "Long (several paragraphs)"]].map(([v, l]) => `<option value="${v}" ${(chat.reply_length || "medium") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     <label>Author's note</label><textarea name="author_note" placeholder="Short standing instruction added near the end of every prompt, e.g. 'Keep replies under 80 words.'">${esc(chat.author_note)}</textarea>
     <div style="height:14px"></div><button class="primary" style="width:100%">Save</button><div class="err"></div></form>`);
   f.onsubmit = async (e) => {

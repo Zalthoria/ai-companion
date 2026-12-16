@@ -138,6 +138,7 @@ class ChatUpdate(BaseModel):
     author_note: str | None = None
     proactive: bool | None = None
     scene: dict | None = None
+    reply_length: str | None = Field(default=None, pattern="^(short|medium|long)$")
 
 
 class ChatOut(BaseModel):
@@ -150,6 +151,7 @@ class ChatOut(BaseModel):
     narrator_style: str
     author_note: str
     proactive: bool
+    reply_length: str | None = "medium"
     scene: dict
     last_context: dict
     character_ids: list[int] = []
@@ -164,6 +166,7 @@ class MessageOut(BaseModel):
     content: str
     character_id: int | None
     proactive: bool
+    truncated: bool | None = False
     created_at: datetime
 
 

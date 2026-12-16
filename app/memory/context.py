@@ -137,6 +137,13 @@ def scene_block(scene: dict) -> str:
     return "# SCENE (current)\n" + "\n".join(lines) if lines else ""
 
 
+REPLY_TOKENS = {"short": 0.5, "medium": 1.0, "long": 1.8}  # x max_reply_tokens
+
+
+def reply_tokens(chat: Chat) -> int:
+    return int(get_settings().max_reply_tokens * REPLY_TOKENS.get(chat.reply_length or "medium", 1.0))
+
+
 def summarized_upto(db: Session, chat_id: int) -> int:
     last = db.scalars(select(Summary.to_message_id).where(Summary.chat_id == chat_id).order_by(Summary.to_message_id.desc()).limit(1)).first()
     return last or 0
@@ -152,7 +159,8 @@ def reminder(cast: ChatCast) -> str:
     else:
         who = f"You are the narrator; {cast.user_name} is the human's character."
     note = f" {chat.author_note.strip()}" if chat.author_note.strip() else ""
-    return f"[{who}{where}{present}{note}]"
+    length = " " + prompts.REPLY_LENGTH.get(chat.reply_length or "medium", "")
+    return f"[{who}{where}{present}{note}{length}]"
 
 
 def _normalise_roles(msgs: list[dict]) -> list[dict]:
@@ -172,7 +180,7 @@ def _normalise_roles(msgs: list[dict]) -> list[dict]:
 async def build_prompt(db: Session, cast: ChatCast, extra_instruction: str | None = None) -> BuiltPrompt:
     s = get_settings()
     chat = cast.chat
-    total = s.context_size - s.max_reply_tokens - 64  # small safety margin
+    total = s.context_size - reply_tokens(chat) - 64  # small safety margin
 
     pinned = pinned_block(cast)
     scene = scene_block(chat.scene)
@@ -231,7 +239,7 @@ async def build_prompt(db: Session, cast: ChatCast, extra_instruction: str | Non
 
     stats = {
         "context_size": s.context_size,
-        "reply_reserved": s.max_reply_tokens,
+        "reply_reserved": reply_tokens(chat),
         "pinned": tokens.count(pinned),
         "scene": tokens.count(scene),
         "summaries": tokens.count(story),

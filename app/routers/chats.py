@@ -104,7 +104,7 @@ def _sse(ev: dict) -> str:
     return f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
 
 
-def _stream(chat_id: int, user_text: str | None, regenerate: bool = False):
+def _stream(chat_id: int, user_text: str | None, regenerate: bool = False, continue_id: int | None = None):
     """SSE generator. Uses its own DB session because it outlives the request scope."""
 
     async def gen():
@@ -125,7 +125,15 @@ def _stream(chat_id: int, user_text: str | None, regenerate: bool = False):
                 if user_text is not None:
                     m = engine.add_message(db, chat, "user", user_text)
                     yield _sse({"user_message_id": m.id})
-                async for ev in engine.generate_reply(db, chat, owner):
+                cont = None
+                if continue_id is not None:
+                    cont = db.get(Message, continue_id)
+                    last = db.scalars(select(Message).where(Message.chat_id == chat_id).order_by(Message.id.desc()).limit(1)).first()
+                    if not cont or cont.chat_id != chat_id or cont.role != "assistant" or not last or last.id != cont.id:
+                        yield _sse({"error": "Only the latest reply can be continued."})
+                        return
+                    summarizer.invalidate_from(db, chat_id, cont.id)
+                async for ev in engine.generate_reply(db, chat, owner, continue_message=cont):
                     yield _sse(ev)
             except llm.LLMError as e:
                 yield _sse({"error": str(e)})
@@ -148,6 +156,13 @@ def continue_chat(chat_id: int, user: User = Depends(current_user), db: Session 
     """Have the character/narrator speak without a new user message (e.g. open a scenario)."""
     owned_or_404(db, Chat, chat_id, user)
     return _stream(chat_id, None)
+
+
+@router.post("/{chat_id}/messages/{mid}/continue")
+def continue_message(chat_id: int, mid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Extend a reply that was cut off by the length limit."""
+    owned_or_404(db, Chat, chat_id, user)
+    return _stream(chat_id, None, continue_id=mid)
 
 
 @router.post("/{chat_id}/regenerate")
