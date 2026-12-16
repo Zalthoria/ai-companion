@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from pydantic import BaseModel
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -72,18 +73,33 @@ def add_preset(key: str, user: User = Depends(current_user), db: Session = Depen
 
 @router.get("/scenarios")
 def list_scenarios(user: User = Depends(current_user)):
-    return [{k: sc[k] for k in ("key", "title", "tagline", "you_play")} for sc in presets.SCENARIOS]
+    out = []
+    for sc in presets.SCENARIOS:
+        d = {k: sc[k] for k in ("key", "title", "tagline", "you_play", "role")}
+        d["default_character"] = presets.character_spec(sc["cast"][0])["name"]
+        out.append(d)
+    return out
+
+
+class ScenarioStart(BaseModel):
+    character_id: int | None = None  # who plays the main role; default = the scenario's own character
 
 
 @router.post("/scenarios/{key}")
-def start_scenario(key: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Create (or reuse) the scenario's characters and open a new scenario chat."""
+def start_scenario(key: str, body: ScenarioStart | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Open a new scenario chat, casting one of the user's characters in the main role
+    or creating/reusing the scenario's default character."""
     from ..schemas import ChatCreate
     from .chats import create_chat
 
     sc = presets.SCENARIO_BY_KEY.get(key)
     if not sc:
         raise HTTPException(404, "Not found")
+    if body and body.character_id:
+        lead = owned_or_404(db, Character, body.character_id, user)
+        req = ChatCreate(mode="scenario", character_ids=[lead.id], title=f"{sc['title']} ({lead.name})",
+                         premise=sc["premise"], narrator_style=sc["narrator_style"])
+        return create_chat(req, user, db)
     mine = db.scalars(select(Character).where(Character.owner_id == user.id)).all()
     ids = []
     for ck in sc["cast"]:

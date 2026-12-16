@@ -115,7 +115,7 @@ def pinned_block(cast: ChatCast) -> str:
         if chat.premise.strip():
             parts.append("# PREMISE\n" + apply_macros(chat.premise.strip(), cast.lead.name, cast.user_name))
         if chat.narrator_style.strip():
-            parts.append("# NARRATION STYLE\n" + chat.narrator_style.strip())
+            parts.append("# NARRATION STYLE\n" + apply_macros(chat.narrator_style.strip(), cast.lead.name, cast.user_name))
     return "\n\n".join(parts)
 
 

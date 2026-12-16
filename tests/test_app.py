@@ -282,3 +282,15 @@ def test_ready_made_scenarios(client):
     assert any("done" in e for e in ev)
     system = client.get(f"/api/chats/{chat_id}/context").json()["messages"][0]["content"]
     assert "{{user}}" not in system and "# PREMISE" in system
+
+
+def test_scenario_with_own_character(client):
+    setup_admin(client)
+    cid = client.post("/api/presets/mira").json()["id"]
+    chat = client.post("/api/scenarios/bully", json={"character_id": cid}).json()
+    assert chat["character_ids"] == [cid]
+    system = client.get(f"/api/chats/{chat['id']}/context").json()["messages"][0]["content"]
+    assert "## Mira Calloway" in system and "Hana" not in system and "Mira Calloway's quiet, gentle boyfriend" in system
+    assert "follow the PREMISE" in system
+    names = [c["name"] for c in client.get("/api/characters").json()]
+    assert "Hana Mori" not in names

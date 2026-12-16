@@ -5,8 +5,10 @@ const state = { status: null, me: null, tab: "chats", characters: [], personas: 
 // ---------------------------------------------------------------- helpers
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
-// *actions* in italics, everything else escaped.
-const fmt = (s) => esc(s).replace(/\*([^*\n]+)\*/g, "<em>*$1*</em>");
+// *actions* -> styled action text (asterisks hidden); "speech" -> highlighted dialogue.
+const fmt = (s) => esc(s)
+  .replace(/\*([^*]+)\*/g, '<span class="act">$1</span>')
+  .replace(/(&quot;|“)([^\n]*?)(&quot;|”)/g, '<span class="say">“$2”</span>');
 
 function toast(msg, error = false) {
   const t = document.getElementById("toast");
@@ -250,16 +252,30 @@ async function scenarioSheet() {
   const ul = el.querySelector("ul");
   for (const sc of list) {
     const li = h(`<li class="item" style="cursor:default"><div class="meta"><div class="name">${esc(sc.title)}</div>
-      <div class="desc" style="white-space:normal">${esc(sc.tagline)}<br><span class="badge">You play: ${esc(sc.you_play)}</span></div></div><button class="primary">Start</button></li>`);
-    const b = li.querySelector("button");
-    b.onclick = async () => {
-      b.disabled = true;
-      try { const chat = await api(`/scenarios/${sc.key}`, { method: "POST" }); closeSheet(); openChat(chat.id, true); }
-      catch (x) { b.disabled = false; toast(x.message, true); }
-    };
+      <div class="desc" style="white-space:normal">${esc(sc.tagline)}<br><span class="badge">You play: ${esc(sc.you_play)}</span></div></div><button class="primary">Choose</button></li>`);
+    li.querySelector("button").onclick = () => castSheet(sc);
     ul.append(li);
   }
   openSheet("Ready-made scenarios", el);
+}
+
+async function castSheet(sc) {
+  const chars = await loadCharacters();
+  const f = h(`<form><p><b>${esc(sc.title)}</b><br><span class="hint">${esc(sc.tagline)}</span></p>
+    <label>Who plays ${esc(sc.role)}?</label>
+    <select name="who"><option value="">${esc(sc.default_character)} (written for this scenario)</option>
+      ${chars.filter((c) => c.name !== sc.default_character).map((c) => `<option value="${c.id}">${esc(c.name)} (${c.age})</option>`).join("")}</select>
+    <p class="hint">Any of your characters can take the role. They keep their personality and looks, and the scenario sets the situation.</p>
+    <div style="height:10px"></div><button class="primary" style="width:100%">Start</button><div class="err"></div></form>`);
+  f.onsubmit = async (e) => {
+    e.preventDefault(); f.querySelector("button").disabled = true;
+    try {
+      const id = Number(f.who.value) || null;
+      const chat = await api(`/scenarios/${sc.key}`, { method: "POST", body: id ? { character_id: id } : {} });
+      closeSheet(); openChat(chat.id, true);
+    } catch (x) { f.querySelector(".err").textContent = x.message; f.querySelector("button").disabled = false; }
+  };
+  openSheet("Cast the scenario", f);
 }
 
 async function presetSheet() {
