@@ -423,3 +423,32 @@ def test_cut_off_reply_can_be_continued_and_length_setting(client):
     ctx = client.get(f"/api/chats/{chat_id}/context").json()
     assert "one to three sentences" in ctx["messages"][-1]["content"]
     assert client.patch(f"/api/chats/{chat_id}", json={"reply_length": "huge"}).status_code == 422
+
+
+def test_scene_tracking_survives_truncated_and_chatty_json(client):
+    setup_admin(client)
+    cid = client.post("/api/presets/mira").json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    for mode in ("truncate", "garbage_once"):
+        FakeLLM.scene_mode = mode
+        client.patch(f"/api/chats/{chat_id}", json={"scene": {"location": ""}})
+        read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": "hello"}))
+        wait_bg()
+        chat = client.get(f"/api/chats/{chat_id}").json()
+        assert chat["scene"]["location"] == "a quiet bookshop", mode
+        assert chat["last_context"]["health"]["scene"] == "ok"
+
+
+def test_cast_line_usage_and_penalties(client):
+    setup_admin(client)
+    cid = client.post("/api/presets/mira").json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": "hi"}))
+    wait_bg()
+    stream_calls = [c for c in FakeLLM.calls if c.get("stream")]
+    body = stream_calls[-1]
+    assert body["frequency_penalty"] > 0 and body["presence_penalty"] > 0
+    tail = body["messages"][-1]["content"]
+    assert "Cast: Mira Calloway (27, Runs a second-hand bookshop); admin (the user)" in tail
+    ctx = client.get(f"/api/chats/{chat_id}/context").json()["stats"]
+    assert ctx["server_prompt_tokens"] > 0 and ctx["overflow"] is False and ctx["health"]["scene"] == "ok"

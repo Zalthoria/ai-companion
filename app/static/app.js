@@ -620,6 +620,17 @@ async function memorySheet(chat) {
   openSheet("Memory", el);
 }
 
+function healthBlock(s) {
+  const hl = s.health || {};
+  const row = (ok, label, detail) => `<div class="row" style="gap:6px;margin:4px 0"><span>${ok === null ? "⚪" : ok ? "🟢" : "🔴"}</span><span class="grow">${label}</span><span class="hint">${detail}</span></div>`;
+  return `<h3>Memory health</h3>
+    ${row(hl.scene ? hl.scene === "ok" : null, "Scene tracking", hl.scene === "failed" ? `failing (${hl.scene_fail_streak}× in a row)` : hl.scene ? "working" : "not run yet")}
+    ${row(s.summaries_total !== undefined ? true : null, "Story summaries", `${s.summaries_total ?? 0} so far`)}
+    ${row(hl.facts_added_last !== undefined ? true : null, "Long-term facts", hl.facts_added_last !== undefined ? `${hl.facts_added_last} added last check` : "not run yet")}
+    ${row(s.server_prompt_tokens ? !s.overflow : null, "Prompt fits the model", s.server_prompt_tokens ? `${s.server_prompt_tokens} of ${s.context_size} tokens` : "unknown")}
+    ${row(!s.history_dropped_unsummarised, "Nothing dropped", s.history_dropped_unsummarised ? `${s.history_dropped_unsummarised} old message(s) not yet summarised` : "all history kept or summarised")}`;
+}
+
 async function contextSheet(chat) {
   const { stats: s, messages } = await api(`/chats/${chat.id}/context`);
   const parts = [["pinned", "Character + persona (pinned)", "#c77dff"], ["summaries", "Story so far", "#7b5cff"], ["memories", "Recalled memories", "#4ade80"],
@@ -631,7 +642,8 @@ async function contextSheet(chat) {
       <i style="background:#555"></i><span>Reserved for the reply</span><span>${s.reply_reserved}</span>
       <i></i><b>Total of ${s.context_size}</b><b>${s.total + s.reply_reserved}</b></div>
     ${s.history_dropped_unsummarised ? `<div class="warn" style="margin-top:12px">${s.history_dropped_unsummarised} older message(s) don't fit and aren't summarised yet. They'll be summarised after the next reply.</div>` : ""}
-    <p class="hint">Token counts are estimates. Make sure the context size setting matches what your model server was started with.</p>
+    ${healthBlock(s)}
+    <p class="hint">Token counts are estimates, corrected using the real counts your model server reports.</p>
     <details><summary>Show the full prompt</summary><pre class="prompt">${esc(messages.map((m) => `--- ${m.role} ---\n${m.content}`).join("\n\n"))}</pre></details></div>`);
   openSheet("Context budget", el);
 }

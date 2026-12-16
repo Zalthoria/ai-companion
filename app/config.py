@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     top_p: float = 0.95
     min_p: float = 0.05
     repetition_penalty: float = 1.05
+    frequency_penalty: float = 0.2
+    presence_penalty: float = 0.2
+    # Ask the server for real token counts (stream_options.include_usage) to
+    # check the prompt actually fit. Turn off if your backend rejects it.
+    llm_stream_usage: bool = True
 
     # --- Context budget (tokens) -----------------------------------------
     # Must match (or be below) the context size the backend was started with.

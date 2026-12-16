@@ -78,6 +78,15 @@ async def retrieve(db: Session, chat: Chat, query: str, budget_tokens: int) -> l
             if got:
                 qv = np.asarray(got[0], dtype=np.float32)
                 qv /= np.linalg.norm(qv) or 1
+        if qv is not None:
+            # Backfill memories saved before embeddings were switched on.
+            missing = [m for m in rest if not m.embedding][:64]
+            if missing:
+                got = await llm.embed([m.content for m in missing])
+                if got:
+                    for m, v in zip(missing, got):
+                        m.embedding = _to_bytes(v)
+                    db.commit()
         if qv is not None and all(m.embedding for m in rest):
             sims = [float(np.dot(qv, _vec(m.embedding))) if len(_vec(m.embedding)) == len(qv) else 0.0 for m in rest]
         else:
@@ -140,7 +149,7 @@ async def extract_facts(db: Session, chat: Chat, user_name: str, char_names: lis
         transcript=tokens.trim_to(transcript, 3000),
     )
     try:
-        raw = await llm.complete([{"role": "user", "content": prompt}], max_tokens=500, temperature=0.2, json_mode=True)
+        raw = await llm.complete([{"role": "user", "content": prompt}], max_tokens=800, temperature=0.2, json_mode=True)
     except llm.LLMError as e:
         log.warning("fact extraction failed: %s", e)
         return 0

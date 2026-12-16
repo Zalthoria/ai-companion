@@ -32,10 +32,15 @@ def fake_llm_handler(request: httpx.Request) -> httpx.Response:
     FakeLLM.calls.append(body)
     if "suggest 3 different things" in last:
         content = json.dumps({"replies": ["*waves* \"Hi!\"", "\"Tell me more.\"", "*smiles quietly*"]})
-    elif "scene state" in last:
-        prev = json.loads(last.split("PREVIOUS STATE:\n", 1)[1].split("\n\nLATEST EXCHANGE", 1)[0] or "{}")
+    elif "scene state" in last or "Reply with ONLY the JSON object" in last:
+        first = next(m["content"] for m in msgs if "scene state" in m["content"])
+        prev = json.loads(first.split("PREVIOUS STATE:\n", 1)[1].split("\n\nLATEST EXCHANGE", 1)[0] or "{}")
         prev.update({"location": "a quiet bookshop", "mood": "friendly", "sees": "Shelves of old books in warm lamplight."})
         content = json.dumps(prev)
+        if FakeLLM.scene_mode == "truncate":
+            content = content[: len(content) * 2 // 3]
+        elif FakeLLM.scene_mode == "garbage_once" and "Reply with ONLY" not in last:
+            content = "Sure! Here is the updated scene, described in prose because I am a roleplay model."
     elif "Merge these consecutive story summaries" in last:
         content = "Merged summary of earlier events."
     elif last.startswith("Summarize the following"):
@@ -55,13 +60,18 @@ def fake_llm_handler(request: httpx.Request) -> httpx.Response:
     if body.get("stream"):
         chunks = [content[i : i + 7] for i in range(0, len(content), 7)]
         sse = "".join(f"data: {json.dumps({'choices': [{'delta': {'content': c}}]})}\n\n" for c in chunks)
-        sse += f"data: {json.dumps({'choices': [{'delta': {}, 'finish_reason': finish}]})}\n\n" + "data: [DONE]\n\n"
+        sse += f"data: {json.dumps({'choices': [{'delta': {}, 'finish_reason': finish}]})}\n\n"
+        if body.get("stream_options", {}).get("include_usage"):
+            n = sum(len(m["content"]) for m in msgs) // 4
+            sse += f"data: {json.dumps({'choices': [], 'usage': {'prompt_tokens': n, 'completion_tokens': 10}})}\n\n"
+        sse += "data: [DONE]\n\n"
         return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
     return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": content}}]})
 
 
 class FakeLLM:
     calls: list[dict] = []
+    scene_mode = "ok"  # ok | truncate | garbage_once
 
 
 @pytest.fixture()
@@ -80,6 +90,10 @@ def client(tmp_path, monkeypatch):
     crypto.lock()
     llm.transport = httpx.MockTransport(fake_llm_handler)
     FakeLLM.calls = []
+    FakeLLM.scene_mode = "ok"
+    from app import tokens
+
+    tokens._calibrated = None
     db.init_engine()  # the app's real default: <data_dir>/companion.db
 
     from fastapi.testclient import TestClient

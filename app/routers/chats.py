@@ -278,4 +278,6 @@ async def preview_context(chat_id: int, user: User = Depends(current_user), db: 
     """Exactly what the model would see on the next turn, with the token breakdown."""
     chat = owned_or_404(db, Chat, chat_id, user)
     built = await context.build_prompt(db, context.load_cast(db, chat, _owner_name(db, chat)))
-    return {"stats": built.stats, "messages": built.messages}
+    last = chat.last_context or {}
+    extra = {k: last[k] for k in ("health", "server_prompt_tokens", "overflow") if k in last}
+    return {"stats": {**built.stats, **extra}, "messages": built.messages}

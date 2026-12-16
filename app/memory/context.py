@@ -149,18 +149,32 @@ def summarized_upto(db: Session, chat_id: int) -> int:
     return last or 0
 
 
+def cast_line(cast: ChatCast) -> str:
+    """Short who's-who repeated right before every reply, so names don't drift."""
+    parts = []
+    for c in cast.characters:
+        what = c.occupation or c.tagline
+        parts.append(f"{c.name} ({c.age}{', ' + what[:60] if what else ''})")
+    persona = cast.persona.description.strip().split(".")[0][:80] if cast.persona and cast.persona.description else ""
+    user = f"{cast.user_name} (the user{': ' + persona if persona else ''})"
+    return "Cast: " + "; ".join(parts + [user]) + "."
+
+
 def reminder(cast: ChatCast) -> str:
     chat = cast.chat
     scene = chat.scene or {}
     where = f" Location: {scene['location']}." if scene.get("location") else ""
     present = f" Present: {', '.join(map(str, scene['present']))}." if scene.get("present") else ""
+    doing = ""
+    if isinstance(scene.get("activity"), dict) and scene["activity"]:
+        doing = " Doing: " + "; ".join(f"{n}: {a}" for n, a in list(scene["activity"].items())[:4]) + "."
     if chat.mode == "companion":
         who = f"You are {cast.lead.name}, talking with {cast.user_name}."
     else:
         who = f"You are the narrator; {cast.user_name} is the human's character."
     note = f" {chat.author_note.strip()}" if chat.author_note.strip() else ""
     length = " " + prompts.REPLY_LENGTH.get(chat.reply_length or "medium", "")
-    return f"[{who}{where}{present}{note}{length}]"
+    return f"[{who} {cast_line(cast)}{where}{present}{doing}{note} {prompts.NO_REPEAT}{length}]"
 
 
 def _normalise_roles(msgs: list[dict]) -> list[dict]:

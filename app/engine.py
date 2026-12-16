@@ -69,7 +69,8 @@ async def generate_reply(db: Session, chat: Chat, user_fallback_name: str, extra
     if continue_message is not None:
         extra_instruction = prompts.CONTINUE
     built = await context.build_prompt(db, cast, extra_instruction)
-    chat.last_context = built.stats
+    keep = {k: v for k, v in (chat.last_context or {}).items() if k == "health"}
+    chat.last_context = {**built.stats, **keep}
     db.commit()
     yield {"stats": built.stats}
 
@@ -79,6 +80,16 @@ async def generate_reply(db: Session, chat: Chat, user_fallback_name: str, extra
         parts.append(delta)
         yield {"delta": delta}
     truncated = meta.get("finish_reason") == "length"
+    actual = meta.get("prompt_tokens")
+    if actual:
+        stats = dict(chat.last_context or {})
+        stats["server_prompt_tokens"] = actual
+        limit = get_settings().context_size - context.reply_tokens(chat)
+        stats["overflow"] = actual > limit
+        if actual > limit:
+            log.warning("prompt was %d tokens, over the %d budget: the model server may have cut its start", actual, limit)
+        chat.last_context = stats
+        tokens.calibrate(built.stats.get("total", 0), actual)
     text = _clean_reply("".join(parts), cast)
     if not text:
         yield {"error": "The model returned an empty reply."}
@@ -112,19 +123,29 @@ async def post_turn(chat_id: int, user_fallback_name: str) -> None:
             recent = db.scalars(
                 select(Message).where(Message.chat_id == chat_id, Message.role != "system").order_by(Message.id.desc()).limit(8)
             ).all()[::-1]
+            health = dict((chat.last_context or {}).get("health") or {})
             if s.scene_tracking and recent:
                 new = await scene.update_scene(cast, recent[-2:])
                 if new is not None:
                     chat.scene = new
                     if recent[-1].role == "assistant":
                         recent[-1].scene_snapshot = new  # what the character "saw" for this message
-                    db.commit()
+                    health["scene"] = "ok"
+                    health["scene_fail_streak"] = 0
+                else:
+                    health["scene"] = "failed"
+                    health["scene_fail_streak"] = int(health.get("scene_fail_streak", 0)) + 1
+                db.commit()
             if s.fact_extraction and chat.user_turns % max(1, s.fact_extraction_every) == 0:
-                await longterm.extract_facts(db, chat, cast.user_name, cast.char_names, recent[-2 * s.fact_extraction_every:], cast.speaker)
+                health["facts_added_last"] = await longterm.extract_facts(
+                    db, chat, cast.user_name, cast.char_names, recent[-2 * s.fact_extraction_every:], cast.speaker)
             # Catch up if several chunks are pending (e.g. after imports or edits).
             for _ in range(4):
                 if not await summarizer.maybe_summarize(db, cast):
                     break
+            health["checked_at"] = utcnow().isoformat()
+            chat.last_context = {**(chat.last_context or {}), "health": health}
+            db.commit()
         except Exception:  # noqa: BLE001 - background work must never crash the server
             log.exception("post-turn bookkeeping failed for chat %s", chat_id)
         finally:

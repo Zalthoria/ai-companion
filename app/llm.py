@@ -43,6 +43,9 @@ def _sampling(**overrides) -> dict:
         # Non-standard but accepted by llama.cpp / KoboldCpp / TabbyAPI; ignored elsewhere.
         "min_p": s.min_p,
         "repetition_penalty": s.repetition_penalty,
+        # Standard OpenAI fields that Ollama *does* honour (it ignores the two above).
+        "frequency_penalty": s.frequency_penalty,
+        "presence_penalty": s.presence_penalty,
     }
     body.update({k: v for k, v in overrides.items() if v is not None})
     return body
@@ -53,6 +56,8 @@ async def stream_chat(messages: list[dict], stop: list[str] | None = None, meta:
     receives "finish_reason" ("length" means the reply hit max_tokens)."""
     s = get_settings()
     body = _sampling(**overrides) | {"messages": messages, "stream": True}
+    if s.llm_stream_usage:
+        body["stream_options"] = {"include_usage": True}  # real prompt token count in the last chunk
     if stop:
         body["stop"] = stop
     t0 = time.monotonic()
@@ -63,6 +68,8 @@ async def stream_chat(messages: list[dict], stop: list[str] | None = None, meta:
                 if r.status_code >= 400:
                     await r.aread()
                     raise LLMError(f"Model server returned {r.status_code}")
+                if meta is not None:
+                    meta.setdefault("prompt_tokens", None)
                 async for line in r.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -73,6 +80,9 @@ async def stream_chat(messages: list[dict], stop: list[str] | None = None, meta:
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
+                    usage = chunk.get("usage")
+                    if meta is not None and isinstance(usage, dict) and usage.get("prompt_tokens"):
+                        meta["prompt_tokens"] = usage["prompt_tokens"]
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
@@ -111,20 +121,60 @@ async def complete(messages: list[dict], max_tokens: int = 400, temperature: flo
 
 
 def parse_json(text: str):
-    """Best-effort JSON extraction from a local model's reply."""
+    """Best-effort JSON extraction from a local model's reply, including replies
+    that were cut off mid-object (the longest valid prefix is kept)."""
     text = text.strip()
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
     try:
         return json.loads(text)
     except json.JSONDecodeError:
         pass
-    for open_, close in (("{", "}"), ("[", "]")):
-        start, end = text.find(open_), text.rfind(close)
-        if start != -1 and end > start:
-            try:
-                return json.loads(text[start : end + 1])
-            except json.JSONDecodeError:
-                continue
+    starts = [i for i in (text.find("{"), text.find("[")) if i != -1]
+    if not starts:
+        return None
+    start = min(starts)
+    end = text.rfind("}" if text[start] == "{" else "]")
+    if end > start:
+        try:
+            return json.loads(text[start : end + 1])
+        except json.JSONDecodeError:
+            pass
+    return _repair_truncated(text[start:])
+
+
+def _repair_truncated(text: str):
+    """Close a truncated JSON document at the last point where it was valid."""
+    stack: list[str] = []
+    in_str = esc = False
+    cut_points: list[tuple[int, list[str]]] = []
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+                cut_points.append((i + 1, list(stack)))
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+            cut_points.append((i + 1, list(stack)))
+        elif ch == ",":
+            cut_points.append((i, list(stack)))
+        elif ch.isdigit() or ch in "el":  # end of number / true / false / null
+            cut_points.append((i + 1, list(stack)))
+    for pos, st in reversed(cut_points):
+        candidate = text[:pos].rstrip().rstrip(",:") + "".join(reversed(st))
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
     return None
 
 

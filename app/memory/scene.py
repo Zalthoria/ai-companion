@@ -48,20 +48,27 @@ async def update_scene(cast: ChatCast, exchange: list[Message]) -> dict | None:
     """Return the updated scene, or None if the model call failed (keep the old one)."""
     chat = cast.chat
     pov = cast.lead.name if chat.mode == "companion" else cast.user_name
-    transcript = "\n".join(f"{cast.speaker(m)}: {m.content}" for m in exchange)
+    from .. import tokens
+
+    transcript = "\n".join(f"{cast.speaker(m)}: {tokens.trim_to(m.content, 900)}" for m in exchange)
     prev = chat.scene or {}
     if chat.mode == "companion":
         prev = {**prev, "time": now_str()}
     prompt = prompts.SCENE_UPDATE.format(
         user=cast.user_name, pov=pov, previous=json.dumps(prev, ensure_ascii=False), exchange=transcript
     )
-    try:
-        raw = await llm.complete([{"role": "user", "content": prompt}], max_tokens=450, temperature=0.1, json_mode=True)
-    except llm.LLMError as e:
-        log.warning("scene update failed: %s", e)
-        return None
-    data = llm.parse_json(raw)
-    if not isinstance(data, dict):
-        log.warning("scene update returned non-JSON (%d chars)", len(raw))
-        return None
-    return _clean(data, prev)
+    msgs = [{"role": "user", "content": prompt}]
+    for attempt in range(2):
+        try:
+            raw = await llm.complete(msgs, max_tokens=1000, temperature=0.1, json_mode=True)
+        except llm.LLMError as e:
+            log.warning("scene update failed: %s", e)
+            return None
+        data = llm.parse_json(raw)
+        if isinstance(data, dict) and any(k in data for k in KEYS):
+            if attempt:
+                log.info("scene update succeeded on retry")
+            return _clean(data, prev)
+        log.warning("scene update returned non-JSON (%d chars), attempt %d", len(raw), attempt + 1)
+        msgs = msgs + [{"role": "assistant", "content": raw[:400]}, {"role": "user", "content": prompts.SCENE_RETRY}]
+    return None

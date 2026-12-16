@@ -49,7 +49,7 @@ async def maybe_summarize(db: Session, cast: ChatCast, keep_recent: int | None =
         previous_context=prev_ctx, transcript=tokens.trim_to(transcript, 6000),
     )
     try:
-        text = (await llm.complete([{"role": "user", "content": prompt}], max_tokens=450, temperature=0.2)).strip()
+        text = (await llm.complete([{"role": "user", "content": prompt}], max_tokens=700, temperature=0.2)).strip()
     except llm.LLMError as e:
         log.warning("summary failed: %s", e)
         return False

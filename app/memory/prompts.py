@@ -24,22 +24,24 @@ Age: {age}{gender}
 {fields}"""
 
 SCENE_UPDATE = """\
-You maintain the scene state for a roleplay chat. Given the previous state and the latest exchange, return the UPDATED state as JSON with exactly these keys:
-"location": where the scene takes place (short),
-"time": in-story time of day / date if known,
-"present": list of names of everyone present (include {user}),
-"activity": object mapping each present name to what they are doing right now,
-"outfits": object mapping each present name to what they are currently wearing (keep previous value unless it changed),
-"mood": the emotional tone in a few words,
-"ongoing": list of up to 5 short open threads, plans or promises still unresolved,
-"sees": one or two sentences describing, visually, what {pov} is looking at right now (people, setting, lighting), as a camera would capture it.
-Only change what the exchange actually changed. Keep it concise. Output JSON only.
+You maintain the scene state for a roleplay chat. Given the previous state and the latest exchange, return the UPDATED state as compact JSON with exactly these keys:
+"location": where the scene takes place (max 8 words),
+"time": in-story time of day / date if known (max 6 words),
+"present": list of names of everyone present (include {user}; names only),
+"activity": object mapping each present name to what they are doing right now (max 10 words each),
+"outfits": object mapping each present name to what they are wearing (max 10 words each; keep previous value unless it changed),
+"mood": the emotional tone (max 4 words),
+"ongoing": list of at most 4 open threads, plans or promises (max 12 words each),
+"sees": what {pov} is looking at right now, as a camera would capture it (max 30 words).
+Only change what the exchange actually changed. Be brief: the whole JSON must stay under 200 words. Output the JSON object only, no commentary.
 
 PREVIOUS STATE:
 {previous}
 
 LATEST EXCHANGE:
 {exchange}"""
+
+SCENE_RETRY = "Your last answer was not valid or was too long. Reply with ONLY the JSON object, every value a few words, nothing else."
 
 SUMMARIZE = """\
 Summarize the following part of a roleplay between {user} and {chars} so it can replace the original messages in the story's memory.
@@ -70,6 +72,8 @@ PROACTIVE = """\
 
 SUGGEST_REPLIES = """\
 [Out of character: do not continue the story. Instead suggest 3 different things {user} could say or do next, written as {user} in first person, each 1-2 sentences, using *asterisks* for actions and "quotes" for speech. Make them clearly different in tone (for example: bold, playful, tender) and true to the current scene. Return JSON only: {{"replies": ["...", "...", "..."]}}]"""
+
+NO_REPEAT = "Move things forward; don't reuse phrases, actions or openings from your earlier replies."
 
 REPLY_LENGTH = {
     "short": "Keep this reply short: one to three sentences.",
