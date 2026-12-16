@@ -394,7 +394,7 @@ async function viewMe(body) {
   el.querySelector("#out").onclick = async () => { await api("/logout", { method: "POST" }); state.me = null; boot(); };
   el.querySelector("#lock")?.addEventListener("click", async () => { if (confirm("Lock the server?")) { await api("/lock", { method: "POST" }); boot(); } });
   body.append(el);
-  api("/llm/health").then((r) => { el.querySelector("#llm").innerHTML = r.ok ? `In use: <b>${esc(r.model)}</b><br>Context: ${Math.round(r.context_size / 1024)}K tokens<br>Server: ${esc(r.base_url)}` : `<span style="color:var(--danger)">Can't reach ${esc(r.base_url)}</span>. Is the model server running?`; }).catch(() => {});
+  api("/llm/health").then((r) => { el.querySelector("#llm").innerHTML = r.ok ? `In use: <b>${esc(String(r.model).split(/[\\/]/).pop().replace(/\.gguf$/i, ""))}</b><br>Context: ${Math.round(r.context_size / 1024)}K tokens<br>Server: ${esc(r.base_url)}` : `<span style="color:var(--danger)">Can't reach ${esc(r.base_url)}</span>. Is the model server running?`; }).catch(() => {});
 }
 
 async function trashSheet() {
