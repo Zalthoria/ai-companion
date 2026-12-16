@@ -11,7 +11,7 @@ if not exist .venv (
 rem Optional: a local model server to start first (e.g. llama.cpp). Put its
 rem command in start-llm.bat next to this file; it is machine-specific and not
 rem committed. It is skipped if that server is already answering.
-if exist start-llm.bat call start-llm.bat
+if exist "%~dp0start-llm.bat" call "%~dp0start-llm.bat"
 .venv\Scripts\python -m app %*
 pause
 exit /b
