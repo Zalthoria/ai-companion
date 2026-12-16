@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     presence_penalty: float = 0.0
     # Stop a streamed reply that has gone off the rails (see engine.degenerate_at).
     degeneration_guard: bool = True
+    # Prefix the user's turns with their name in the prompt (helps with pronouns).
+    label_user_turns: bool = True
     # Ask the server for real token counts (stream_options.include_usage) to
     # check the prompt actually fit. Turn off if your backend rejects it.
     llm_stream_usage: bool = True

@@ -75,10 +75,11 @@ def degenerate_at(text: str, max_bare: int = 45, max_sentence: int = 110, window
 
 def _clean_reply(text: str, cast: context.ChatCast) -> str:
     text = text.strip()
-    if cast.chat.mode == "companion":
-        prefix = f"{cast.lead.name}:"
+    prefixes = [f"{cast.lead.name}:", f"**{cast.lead.name}:**"] if cast.chat.mode == "companion" else ["Narrator:", "**Narrator:**"]
+    for prefix in prefixes:
         if text.startswith(prefix):
             text = text[len(prefix):].lstrip()
+            break
     return text
 
 

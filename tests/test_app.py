@@ -454,6 +454,8 @@ def test_cast_line_usage_and_penalties(client):
     assert body["frequency_penalty"] == 0 and body["presence_penalty"] == 0
     tail = body["messages"][-1]["content"]
     assert "Cast: Mira Calloway (27, Runs a second-hand bookshop); admin (the user)" in tail
+    assert tail.endswith("\n\nadmin: hi")  # the user's turn is labelled with their name
+    assert '"I", "me" and "my" mean admin' in body["messages"][0]["content"]
     ctx = client.get(f"/api/chats/{chat_id}/context").json()["stats"]
     assert ctx["server_prompt_tokens"] > 0 and ctx["overflow"] is False and ctx["health"]["scene"] == "ok"
 

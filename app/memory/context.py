@@ -242,6 +242,10 @@ async def build_prompt(db: Session, cast: ChatCast, extra_instruction: str | Non
         content = m.content
         if role == "assistant" and chat.mode == "companion" and len(cast.characters) > 1:
             content = f"{cast.speaker(m)}: {content}"
+        elif role == "user" and s.label_user_turns:
+            # Name the speaker so "I"/"you" in the user's lines can't be misread
+            # as the character's own words.
+            content = f"{cast.user_name}: {content}"
         msgs.append({"role": role, "content": content})
 
     tail = remind + ("\n" + extra_instruction if extra_instruction else "")
