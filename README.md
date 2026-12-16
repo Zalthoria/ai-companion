@@ -116,3 +116,25 @@ app/
   media.py           encrypted image storage
   static/            the web app (no build step)
 ```
+
+## Using a llama.cpp server instead of Ollama
+
+MoE models such as Gemma-based 26B-A4B run best in llama.cpp with the experts
+kept in system RAM (`--cpu-moe`), which Ollama can't do. Create a
+`start-llm.bat` next to `start.bat` (it is git-ignored) that launches
+`llama-server` in its own window if it isn't already running, for example:
+
+```bat
+@echo off
+curl -s -o nul http://127.0.0.1:8080/health && exit /b
+start "llama-server" /min D:\llm-bench\llama\llama-server.exe -m D:\Models\model.gguf ^
+  --host 127.0.0.1 --port 8080 -c 20480 -ngl 99 --cpu-moe --jinja -fa on
+rem wait until the model has loaded
+:wait
+timeout /t 2 >nul
+curl -s -o nul http://127.0.0.1:8080/health || goto wait
+```
+
+Then in `.env`: `AIC_LLM_BASE_URL=http://127.0.0.1:8080/v1` and
+`AIC_CONTEXT_SIZE` equal to the `-c` value. llama.cpp honours `min_p`, so the
+anti-repetition penalties can stay at 0. Embeddings can stay on Ollama.
