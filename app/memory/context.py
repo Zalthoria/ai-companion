@@ -113,7 +113,7 @@ def pinned_block(cast: ChatCast) -> str:
     parts.append(f"# THE USER\n{cast.user_name}" + (f": {persona_desc}" if persona_desc else ""))
     if chat.mode == "scenario":
         if chat.premise.strip():
-            parts.append("# PREMISE\n" + chat.premise.strip())
+            parts.append("# PREMISE\n" + apply_macros(chat.premise.strip(), cast.lead.name, cast.user_name))
         if chat.narrator_style.strip():
             parts.append("# NARRATION STYLE\n" + chat.narrator_style.strip())
     return "\n\n".join(parts)

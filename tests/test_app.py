@@ -263,3 +263,22 @@ def test_presets_are_valid_adults_and_addable(client):
     c = client.post(f"/api/presets/{listed[0]['key']}").json()
     assert c["name"] == PRESETS[0]["name"] and client.get("/api/characters").json()
     assert client.post("/api/presets/nope").status_code == 404
+
+
+def test_ready_made_scenarios(client):
+    from app.presets import SCENARIOS
+
+    setup_admin(client)
+    assert len(client.get("/api/scenarios").json()) == len(SCENARIOS)
+    for sc in SCENARIOS:
+        chat = client.post(f"/api/scenarios/{sc['key']}").json()
+        assert chat["mode"] == "scenario" and chat["premise"]
+    # Starting again reuses the same characters rather than duplicating them.
+    client.post(f"/api/scenarios/{SCENARIOS[0]['key']}")
+    names = [c["name"] for c in client.get("/api/characters").json()]
+    assert len(names) == len(set(names))
+    chat_id = client.get("/api/chats").json()[0]["id"]
+    ev = read_sse(client.post(f"/api/chats/{chat_id}/continue"))
+    assert any("done" in e for e in ev)
+    system = client.get(f"/api/chats/{chat_id}/context").json()["messages"][0]["content"]
+    assert "{{user}}" not in system and "# PREMISE" in system

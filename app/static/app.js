@@ -180,6 +180,9 @@ async function viewChats(body) {
   const byId = Object.fromEntries(chars.map((c) => [c.id, c]));
   if (!chats.length) body.innerHTML = `<div class="empty">No chats yet.<br>${chars.length ? "Tap + to start one." : `Add a character first.<br><br><button class="primary" id="ps">✨ Pick a ready-made character</button>`}</div>`;
   body.querySelector("#ps")?.addEventListener("click", presetSheet);
+  const sc = h(`<div class="pad" style="padding-bottom:0"><button class="secondary" style="width:100%">🎭 Start a ready-made scenario</button></div>`);
+  sc.querySelector("button").onclick = scenarioSheet;
+  body.append(sc);
   const ul = h(`<ul class="list"></ul>`);
   for (const c of chats) {
     const lead = byId[c.character_ids[0]];
@@ -239,6 +242,24 @@ async function viewCharacters(body) {
   }
   body.append(ul);
   const fab = h(`<button class="fab" aria-label="New character">+</button>`); fab.onclick = () => editCharacter(null); body.append(fab);
+}
+
+async function scenarioSheet() {
+  const list = await api("/scenarios");
+  const el = h(`<div><p class="hint">Each one sets up the premise and the cast. The narrator opens the scene, and you take it from there.</p><ul class="list"></ul></div>`);
+  const ul = el.querySelector("ul");
+  for (const sc of list) {
+    const li = h(`<li class="item" style="cursor:default"><div class="meta"><div class="name">${esc(sc.title)}</div>
+      <div class="desc" style="white-space:normal">${esc(sc.tagline)}<br><span class="badge">You play: ${esc(sc.you_play)}</span></div></div><button class="primary">Start</button></li>`);
+    const b = li.querySelector("button");
+    b.onclick = async () => {
+      b.disabled = true;
+      try { const chat = await api(`/scenarios/${sc.key}`, { method: "POST" }); closeSheet(); openChat(chat.id, true); }
+      catch (x) { b.disabled = false; toast(x.message, true); }
+    };
+    ul.append(li);
+  }
+  openSheet("Ready-made scenarios", el);
 }
 
 async function presetSheet() {

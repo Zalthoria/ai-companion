@@ -70,6 +70,35 @@ def add_preset(key: str, user: User = Depends(current_user), db: Session = Depen
     return c
 
 
+@router.get("/scenarios")
+def list_scenarios(user: User = Depends(current_user)):
+    return [{k: sc[k] for k in ("key", "title", "tagline", "you_play")} for sc in presets.SCENARIOS]
+
+
+@router.post("/scenarios/{key}")
+def start_scenario(key: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Create (or reuse) the scenario's characters and open a new scenario chat."""
+    from ..schemas import ChatCreate
+    from .chats import create_chat
+
+    sc = presets.SCENARIO_BY_KEY.get(key)
+    if not sc:
+        raise HTTPException(404, "Not found")
+    mine = db.scalars(select(Character).where(Character.owner_id == user.id)).all()
+    ids = []
+    for ck in sc["cast"]:
+        spec = presets.character_spec(ck)
+        existing = next((c for c in mine if c.name == spec["name"]), None)
+        if existing is None:
+            body = CharacterIn.model_validate(spec)
+            existing = Character(owner_id=user.id, **body.model_dump())
+            db.add(existing)
+            db.commit()
+        ids.append(existing.id)
+    req = ChatCreate(mode="scenario", character_ids=ids, title=sc["title"], premise=sc["premise"], narrator_style=sc["narrator_style"])
+    return create_chat(req, user, db)
+
+
 @router.post("/characters/import")
 async def import_card(file: UploadFile = File(...), user: User = Depends(current_user)):
     """Parse a SillyTavern V1/V2/V3 card (JSON or PNG). Returns a draft; nothing is saved
