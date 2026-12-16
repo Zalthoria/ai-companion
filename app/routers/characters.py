@@ -135,6 +135,14 @@ def list_presets(user: User = Depends(current_user)):
     return [{k: p[k] for k in ("key", "name", "age", "gender", "tagline")} for p in presets.PRESETS]
 
 
+@router.get("/presets/{key}")
+def get_preset(key: str, user: User = Depends(current_user)):
+    p = presets.BY_KEY.get(key)
+    if not p:
+        raise HTTPException(404, "Not found")
+    return {k: v for k, v in p.items() if k != "key"} | {"warnings": []}
+
+
 @router.post("/presets/{key}", response_model=CharacterOut)
 def add_preset(key: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = presets.BY_KEY.get(key)

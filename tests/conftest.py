@@ -61,6 +61,8 @@ class FakeLLM:
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AIC_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("AIC_COOKIE_SECURE", "false")  # test client talks plain http
+    monkeypatch.setenv("AIC_BACKUP_DIR", str(tmp_path / "backups"))
     monkeypatch.setenv("AIC_EMBED_BASE_URL", "http://fake-embed/v1")
     monkeypatch.setenv("AIC_CONTEXT_SIZE", "4096")
     monkeypatch.setenv("AIC_SUMMARIZE_TRIGGER_TOKENS", "400")

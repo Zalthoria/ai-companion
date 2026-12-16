@@ -281,15 +281,27 @@ async function castSheet(sc) {
 async function presetSheet() {
   const [list, mine] = await Promise.all([api("/presets"), loadCharacters()]);
   const have = new Set(mine.map((c) => c.name));
-  const el = h(`<div><p class="hint">Tap Add, then chat right away. You can edit everything about them afterwards.</p><ul class="list"></ul></div>`);
+  const el = h(`<div><p class="hint">Tap Add to use her as she is, or tap her name to change anything first.</p><ul class="list"></ul></div>`);
   const ul = el.querySelector("ul");
   for (const p of list) {
     const li = h(`<li class="item" style="cursor:default">${avatar(p)}<div class="meta"><div class="name">${esc(p.name)} <span class="badge">${p.age}</span></div>
-      <div class="desc" style="white-space:normal">${esc(p.tagline)}</div></div><button class="secondary" ${have.has(p.name) ? "disabled" : ""}>${have.has(p.name) ? "Added" : "Add"}</button></li>`);
+      <div class="desc" style="white-space:normal">${esc(p.tagline)}</div></div><button class="secondary">${have.has(p.name) ? "Edit" : "Add"}</button></li>`);
+    li.style.cursor = "pointer";
+    li.onclick = async (e) => {  // tap the row: customise before adding
+      if (e.target.closest("button")) return;
+      const mineNow = await loadCharacters(); const c = mineNow.find((x) => x.name === p.name);
+      if (c) return editCharacter(c);
+      editCharacter(null, await api(`/presets/${p.key}`));
+    };
     const b = li.querySelector("button");
     b.onclick = async () => {
+      if (b.textContent === "Edit") {
+        const mineNow = await loadCharacters(); const c = mineNow.find((x) => x.name === p.name);
+        if (c) editCharacter(c);
+        return;
+      }
       b.disabled = true;
-      try { await api(`/presets/${p.key}`, { method: "POST" }); b.textContent = "Added"; toast(`${p.name} added`); if (state.tab === "characters") renderHome(); }
+      try { await api(`/presets/${p.key}`, { method: "POST" }); b.textContent = "Edit"; b.disabled = false; toast(`${p.name} added. Tap Edit to customise her.`); if (state.tab === "characters") renderHome(); }
       catch (x) { b.disabled = false; toast(x.message, true); }
     };
     ul.append(li);
@@ -325,7 +337,7 @@ function editCharacter(c, draft = null) {
     <p class="hint">You can use {{char}} and {{user}} in any field.</p>
     </details>
     <label>First message</label><textarea name="first_message" placeholder="How they greet you when a chat starts">${esc(v.first_message)}</textarea>
-    <div class="row" style="margin-top:16px"><button class="primary grow">Save</button>
+    <div class="row savebar"><button class="primary grow">Save</button>
       ${!c ? `<label class="secondary" style="margin:0;cursor:pointer;padding:11px 16px;border-radius:10px;border:1px solid var(--line);color:var(--text)">Import card<input type="file" id="imp" accept=".json,.png,image/png,application/json" hidden></label>` : ""}</div>
     ${c ? `<div class="row" style="margin-top:10px"><button type="button" class="secondary grow" id="exp">Export card</button><button type="button" class="danger" id="del">Delete</button></div>` : ""}
     <div class="err"></div></form>`);
@@ -336,7 +348,7 @@ function editCharacter(c, draft = null) {
     d.appearance = Object.fromEntries([...f.querySelectorAll("[data-ap]")].map((i) => [i.dataset.ap, i.value.trim()]).filter(([, x]) => x));
     d.tags = v.tags || []; d.extensions = v.extensions || {};
     try { await api(c ? `/characters/${c.id}` : "/characters", { method: c ? "PUT" : "POST", body: d }); closeSheet(); toast("Saved"); renderHome(); }
-    catch (x) { err.textContent = x.message; }
+    catch (x) { err.textContent = x.message; toast("Couldn't save: " + x.message, true); err.scrollIntoView({ block: "center" }); }
   };
   f.querySelector("#imp")?.addEventListener("change", async (e) => {
     const fd = new FormData(); fd.append("file", e.target.files[0]);
@@ -358,7 +370,7 @@ function editCharacter(c, draft = null) {
     if (!confirm(`Move ${c.name} and their chats to the Trash? You can restore them for 30 days.`)) return;
     await api(`/characters/${c.id}`, { method: "DELETE" }); closeSheet(); renderHome();
   });
-  openSheet(c ? c.name : draft ? "Imported character" : "New character", f);
+  openSheet(c ? c.name : draft ? (draft.name || "Imported character") : "New character", f);
 }
 
 async function viewMe(body) {

@@ -102,3 +102,4 @@ pre.prompt { white-space: pre-wrap; background: var(--bg); padding: 10px; border
 .toast.error { border-color: var(--danger); }
 details.more { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
 details.more > summary { color: var(--accent); cursor: pointer; padding: 6px 0; }
+.savebar { position: sticky; bottom: 0; background: var(--panel); padding: 12px 0 calc(4px + var(--safe-bottom)); margin-top: 16px; border-top: 1px solid var(--line); z-index: 2; }
