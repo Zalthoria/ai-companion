@@ -530,6 +530,7 @@ async function openChat(chatId, autoStart = false) {
         if (ev.status) { status.textContent = ev.status; status.classList.remove("hidden"); }
         if (ev.delta) { status.classList.add("hidden"); text += ev.delta; live.querySelector(".txt").innerHTML = fmt(text);
           if (list.scrollHeight - list.scrollTop - list.clientHeight < 160) list.scrollTop = list.scrollHeight; }
+        if (ev.warning) toast(ev.warning, true);
         if (ev.error) throw new Error(ev.error);
       });
     } catch (x) { toast(x.message, true); }

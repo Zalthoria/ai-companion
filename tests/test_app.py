@@ -450,8 +450,60 @@ def test_cast_line_usage_and_penalties(client):
     wait_bg()
     stream_calls = [c for c in FakeLLM.calls if c.get("stream")]
     body = stream_calls[-1]
-    assert body["frequency_penalty"] > 0 and body["presence_penalty"] > 0
+    # Off by default: stacked on Ollama's repeat_penalty they caused word salad.
+    assert body["frequency_penalty"] == 0 and body["presence_penalty"] == 0
     tail = body["messages"][-1]["content"]
     assert "Cast: Mira Calloway (27, Runs a second-hand bookshop); admin (the user)" in tail
     ctx = client.get(f"/api/chats/{chat_id}/context").json()["stats"]
     assert ctx["server_prompt_tokens"] > 0 and ctx["overflow"] is False and ctx["health"]["scene"] == "ok"
+
+
+def test_degeneration_guard_unit():
+    from app.engine import degenerate_at
+
+    prose = (
+        '*She sets the cup down, glancing at the rain streaking the window.* "You came back," she says softly. '
+        "*Her fingers trace the rim of the mug while the kettle ticks as it cools.* \"I wasn't sure you would. "
+        "Last week felt strange, like we both said too much and not enough.\" *She laughs under her breath, "
+        "shaking her head, and pushes a plate of biscuits across the counter toward you.* \"Eat something. "
+        "You look like you walked here from the other side of town.\" *Outside, a bus hisses to a stop; "
+        "somebody's umbrella snaps open, and the bell above the door rattles as the wind leans on it.* "
+    ) * 2
+    assert degenerate_at(prose) is None
+    long_sentence = "She walked along the river, past the market, under the old bridge, " * 6 + "and stopped."
+    assert degenerate_at(long_sentence) is None
+    salad = "She nods. " + " ".join(["deepening insight widening vision heightening sensitivity unveiled"] * 10)
+    assert degenerate_at(salad) == len("She nods.")
+    loop = "Okay. " + "yes yes no " * 80
+    assert degenerate_at(loop) == len("Okay.")
+
+
+def test_runaway_reply_is_stopped_and_trimmed(client):
+    setup_admin(client)
+    cid = client.post("/api/presets/mira").json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    events = read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": "RUNAWAY please"}))
+    assert any("warning" in e for e in events)
+    wait_bg()
+    last = client.get(f"/api/chats/{chat_id}/messages").json()[-1]
+    assert last["role"] == "assistant" and last["content"] == "She smiles at you." and not last["truncated"]
+
+
+def test_deleting_a_reply_forgets_what_memory_learned_from_it(client):
+    setup_admin(client)
+    cid = client.post("/api/presets/mira").json()["id"]
+    chat_id = client.post("/api/chats", json={"mode": "companion", "character_ids": [cid]}).json()["id"]
+    scene_before = client.get(f"/api/chats/{chat_id}").json()["scene"]
+    read_sse(client.post(f"/api/chats/{chat_id}/messages", json={"content": "my favourite colour is teal"}))
+    wait_bg()
+    mems = client.get(f"/api/chats/{chat_id}/memories").json()
+    assert any("teal" in m["content"] for m in mems)
+    pin = client.post(f"/api/chats/{chat_id}/memories", json={"content": "Pinned note", "pinned": True})
+    assert pin.status_code in (200, 201)
+    msgs = client.get(f"/api/chats/{chat_id}/messages").json()
+    assert client.delete(f"/api/chats/{chat_id}/messages/{msgs[-1]['id']}").json()["ok"]
+    assert client.delete(f"/api/chats/{chat_id}/messages/{msgs[-2]['id']}").json()["ok"]
+    mems = client.get(f"/api/chats/{chat_id}/memories").json()
+    assert not any("teal" in m["content"] for m in mems)
+    assert any(m["content"] == "Pinned note" for m in mems)  # pinned memories are the user's: kept
+    assert client.get(f"/api/chats/{chat_id}").json()["scene"] == scene_before

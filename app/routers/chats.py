@@ -119,9 +119,7 @@ def _stream(chat_id: int, user_text: str | None, regenerate: bool = False, conti
                 if regenerate:
                     last = db.scalars(select(Message).where(Message.chat_id == chat_id).order_by(Message.id.desc()).limit(1)).first()
                     if last and last.role == "assistant":
-                        summarizer.invalidate_from(db, chat_id, last.id)
-                        db.delete(last)
-                        db.commit()
+                        engine.forget_message(db, chat, last.id, delete=True)
                 if user_text is not None:
                     m = engine.add_message(db, chat, "user", user_text)
                     yield _sse({"user_message_id": m.id})
@@ -187,16 +185,15 @@ def edit_message(chat_id: int, mid: int, body: EditMessage, user: User = Depends
 
     m.token_count = tokens.count(body.content)
     db.commit()
-    summarizer.invalidate_from(db, chat_id, mid)
+    engine.forget_message(db, db.get(Chat, chat_id), mid, delete=False)
+    db.refresh(m)
     return m
 
 
 @router.delete("/{chat_id}/messages/{mid}")
 def delete_message(chat_id: int, mid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     m = _own_message(db, chat_id, mid, user)
-    db.delete(m)
-    db.commit()
-    summarizer.invalidate_from(db, chat_id, mid)
+    engine.forget_message(db, db.get(Chat, chat_id), mid, delete=True)
     return {"ok": True}
 
 

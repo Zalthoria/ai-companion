@@ -8,6 +8,7 @@ in settings.
 
 import asyncio
 import logging
+import re
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -19,7 +20,7 @@ from . import llm, tokens
 from .config import get_settings
 from .db import SessionLocal
 from .memory import context, longterm, scene, summarizer
-from .models import Chat, Message, User, utcnow
+from .models import Chat, MemoryItem, Message, User, utcnow
 
 log = logging.getLogger("aic.engine")
 _locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -35,6 +36,43 @@ def _stop_strings(cast: context.ChatCast) -> list[str]:
     return [f"\n{cast.user_name}:", f"\n**{cast.user_name}:**"]
 
 
+_SENT_END = re.compile(r'[.!?\u2026"\u201d*\n)]')
+_ANY_PUNCT = re.compile(r'[,;:\u2014\u2013]|^-+$')
+_WORD = re.compile(r"[A-Za-z\u00C0-\u024F']+")
+
+
+def degenerate_at(text: str, max_bare: int = 45, max_sentence: int = 110, window: int = 160, min_unique: float = 0.18) -> int | None:
+    """If the reply has gone off the rails, return where to cut it; else None.
+
+    Two failure shapes from small local models: a run-on list of words with no
+    punctuation at all (over-penalised sampling), and a loop of the same few
+    words (under-penalised). Real prose and dialogue hit a comma or full stop
+    long before 45 words, and a full stop long before 110.
+    """
+    bare = sent = 0
+    last_end = 0
+    for m in re.finditer(r"\S+", text):
+        tok = m.group()
+        bare += 1
+        sent += 1
+        if _SENT_END.search(tok):
+            bare = sent = 0
+            last_end = m.end()
+        elif _ANY_PUNCT.search(tok):
+            bare = 0
+        if bare > max_bare or sent > max_sentence:
+            return last_end
+    words = _WORD.findall(text.lower())
+    if len(words) >= window:
+        tail = words[-window:]
+        if len(set(tail)) / window < min_unique:
+            # Cut back to the last sentence end before the looping tail began.
+            approx = len(text) * (len(words) - window) // len(words)
+            cut = max((m.end() for m in _SENT_END.finditer(text, 0, approx)), default=0)
+            return cut
+    return None
+
+
 def _clean_reply(text: str, cast: context.ChatCast) -> str:
     text = text.strip()
     if cast.chat.mode == "companion":
@@ -43,6 +81,43 @@ def _clean_reply(text: str, cast: context.ChatCast) -> str:
             text = text[len(prefix):].lstrip()
     return text
 
+
+
+FACT_WINDOW = 8  # post_turn extracts facts from the last 8 messages
+
+
+def forget_message(db: Session, chat: Chat, message_id: int, *, delete: bool) -> None:
+    """A message is being deleted, edited or regenerated: take back what memory
+    learned from it, so a bad reply can't live on in summaries, facts or scene.
+
+    - summaries covering it or anything later are dropped (rebuilt later);
+    - unpinned facts extracted from a window that contained it are dropped;
+    - if it is the latest message, the scene rolls back to the one before it.
+    Commits. If `delete`, also deletes the message itself.
+    """
+    window_ids = db.scalars(
+        select(Message.id).where(Message.chat_id == chat.id, Message.id >= message_id).order_by(Message.id).limit(FACT_WINDOW)
+    ).all()
+    if window_ids:
+        for mem in db.scalars(
+            select(MemoryItem).where(
+                MemoryItem.chat_id == chat.id, MemoryItem.pinned.is_(False), MemoryItem.source_message_id.in_(window_ids)
+            )
+        ).all():
+            db.delete(mem)
+    latest = db.scalars(select(Message.id).where(Message.chat_id == chat.id).order_by(Message.id.desc()).limit(1)).first()
+    if latest == message_id:
+        prev = db.scalars(
+            select(Message).where(Message.chat_id == chat.id, Message.id < message_id).order_by(Message.id.desc()).limit(1)
+        ).first()
+        if prev is not None and prev.scene_snapshot:
+            chat.scene = dict(prev.scene_snapshot)
+    if delete:
+        m = db.get(Message, message_id)
+        if m is not None:
+            db.delete(m)
+    db.commit()
+    summarizer.invalidate_from(db, chat.id, message_id)
 
 def add_message(db: Session, chat: Chat, role: str, content: str, character_id=None, proactive=False) -> Message:
     m = Message(
@@ -76,10 +151,35 @@ async def generate_reply(db: Session, chat: Chat, user_fallback_name: str, extra
 
     parts: list[str] = []
     meta: dict = {}
-    async for delta in llm.stream_chat(built.messages, stop=_stop_strings(cast), meta=meta, max_tokens=context.reply_tokens(chat)):
-        parts.append(delta)
-        yield {"delta": delta}
-    truncated = meta.get("finish_reason") == "length"
+    guard = get_settings().degeneration_guard
+    derailed = False
+    seen = 0
+    stream = llm.stream_chat(built.messages, stop=_stop_strings(cast), meta=meta, max_tokens=context.reply_tokens(chat))
+    try:
+        async for delta in stream:
+            parts.append(delta)
+            yield {"delta": delta}
+            seen += len(delta)
+            if guard and seen >= 200:  # check every ~200 chars, not every token
+                seen = 0
+                joined = "".join(parts)
+                cut = degenerate_at(joined)
+                if cut is not None:
+                    parts = [joined[:cut]]
+                    derailed = True
+                    break
+    finally:
+        await stream.aclose()  # closes the HTTP stream so the model stops generating
+    if not derailed and guard:
+        joined = "".join(parts)
+        cut = degenerate_at(joined)
+        if cut is not None:
+            parts = [joined[:cut]]
+            derailed = True
+    if derailed:
+        log.warning("reply derailed (run-on or looping); stopped and trimmed to %d chars", len("".join(parts)))
+        yield {"warning": "The reply started rambling, so it was stopped and trimmed. Tap Retry if it reads oddly."}
+    truncated = meta.get("finish_reason") == "length" and not derailed
     actual = meta.get("prompt_tokens")
     if actual:
         stats = dict(chat.last_context or {})
@@ -92,7 +192,7 @@ async def generate_reply(db: Session, chat: Chat, user_fallback_name: str, extra
         tokens.calibrate(built.stats.get("total", 0), actual)
     text = _clean_reply("".join(parts), cast)
     if not text:
-        yield {"error": "The model returned an empty reply."}
+        yield {"error": "The reply went off the rails before it said anything useful. Tap Retry." if derailed else "The model returned an empty reply."}
         return
     if continue_message is not None:
         prev = continue_message.content

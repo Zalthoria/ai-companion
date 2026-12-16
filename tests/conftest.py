@@ -55,6 +55,9 @@ def fake_llm_handler(request: httpx.Request) -> httpx.Response:
         content = f"Mira replies to: {user_line}"
 
     finish = "stop"
+    if body.get("stream") and "RUNAWAY" in last:
+        filler = "quiet gentle calm soft warm still bright clear open honest steady tender " * 12
+        content = "She smiles at you. " + filler
     if "LONGTEST" in json.dumps(msgs) and "Continue your previous message" not in last:
         content, finish = "This reply goes on and on and", "length"
     if body.get("stream"):
