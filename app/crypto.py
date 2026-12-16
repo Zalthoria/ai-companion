@@ -67,8 +67,8 @@ def _derive(passphrase: str, salt: bytes, params: dict) -> bytes:
 def setup(passphrase: str) -> None:
     """First run: choose the passphrase. Stores only salt, KDF params and a check value."""
     global _key
-    if len(passphrase) < 12:
-        raise ValueError("Use at least 12 characters. A few random words works well.")
+    if len(passphrase) < 8:
+        raise ValueError("Use at least 8 characters.")
     with _lock:
         if is_initialised():
             raise RuntimeError("Already initialised; unlock instead.")

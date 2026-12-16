@@ -98,7 +98,7 @@ function renderSetup() {
     <fieldset><legend>Encryption passphrase</legend>
       <p class="hint">Locks every chat, memory and image on disk. You'll enter it whenever the server starts.</p>
       <div class="warn" style="margin-top:10px">If you forget it, your data <b>cannot be recovered</b>. There is no reset. Write it down somewhere safe.</div>
-      <label>Passphrase (12+ characters; a few random words works well)</label><input type="password" name="passphrase" minlength="12" required autocomplete="new-password">
+      <label>Passphrase (8+ characters; longer is stronger)</label><input type="password" name="passphrase" minlength="8" required autocomplete="new-password">
       <label>Repeat passphrase</label><input type="password" name="passphrase2" required autocomplete="new-password">
     </fieldset>
     <fieldset><legend>Admin login</legend>

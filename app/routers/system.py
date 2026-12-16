@@ -19,7 +19,7 @@ _fail = {"count": 0, "until": 0.0}
 
 
 class SetupIn(BaseModel):
-    passphrase: str = Field(min_length=12, max_length=500)
+    passphrase: str = Field(min_length=8, max_length=500)
     username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=8, max_length=200)
 
