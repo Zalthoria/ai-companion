@@ -25,6 +25,19 @@ USER = "Sam"
 
 SCENES = [
     {
+        # Reproduces the real failure: a premise that primes jealousy, and
+        # unquoted speech where "I", "you" and "him" are easy to flip.
+        "char": "Hana",
+        "sheet": "## Hana\nAge: 22\nPersonality: stubborn, defensive, quick to blame.\nRelationship: Sam's girlfriend.",
+        "premise": "Daniel, a classmate, keeps picking on Sam. Hana thinks Sam is just jealous of how popular Daniel is.",
+        "history": [
+            ("assistant", '*Hana rolls her eyes.* "Daniel was only joking. You take everything so personally."'),
+            ("user", "I shake my head. how many times have I tried to tell you, each time you say I'm jealous of him. it's not jealousy, he pushed me into the lockers today"),
+        ],
+        "question": "In Sam's last message, who keeps saying someone is jealous, and who do they say is jealous? Answer as JSON: {\"accuser\": name, \"accused_of_jealousy\": name}",
+        "expect": {"accuser": "Hana", "accused_of_jealousy": "Sam"},
+    },
+    {
         "char": "Lena",
         "sheet": "## Lena\nAge: 26\nPersonality: sharp-tongued, loyal, quick to accuse.\nRelationship: Sam's girlfriend.",
         "premise": "Sam and Lena argue in the kitchen about Sam's old friend Theo, who keeps calling Lena late at night.",
@@ -111,7 +124,9 @@ def main():
                 ans, _, _ = call(c, args, q, max(args.max_tokens, 200), 0.0, thinking)
                 try:
                     got = json.loads(ans[ans.index("{"): ans.rindex("}") + 1])
-                    ok = all(str(got.get(k, "")).strip().lower() == v.lower() for k, v in sc["expect"].items())
+                    # Score by values in order: the model sometimes garbles key names.
+                    vals = [str(v).strip().lower() for v in got.values()]
+                    ok = vals == [v.lower() for v in sc["expect"].values()]
                 except ValueError:
                     got, ok = ans[:120], False
                 score += ok
