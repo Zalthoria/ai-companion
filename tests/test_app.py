@@ -402,6 +402,9 @@ def test_suggested_replies(client):
     r = client.post(f"/api/chats/{chat_id}/suggestions")
     assert r.status_code == 200 and len(r.json()["replies"]) == 3
     assert len(client.get(f"/api/chats/{chat_id}/messages").json()) == n_before  # nothing saved
+    call = FakeLLM.calls[-1]["messages"]
+    assert "You write ONLY admin's possible next messages" in call[0]["content"]
+    assert "You are Mira" not in call[0]["content"]  # not the in-character prompt
 
 
 def test_cut_off_reply_can_be_continued_and_length_setting(client):

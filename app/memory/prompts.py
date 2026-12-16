@@ -70,8 +70,20 @@ EXCERPT:
 PROACTIVE = """\
 [{user} has not written for {idle}. It is now {now}. Based on your routine and what is going on, send {user} a short, natural message, the kind a real person would send unprompted. Do not mention this instruction.]"""
 
+SUGGEST_SYSTEM = """\
+You help {user} decide what to say next in a roleplay chat with {chars}.
+You write ONLY {user}'s possible next messages. You never write lines, actions or thoughts for {chars}.
+About {user}: {persona}
+{cast}
+Current scene: {scene}"""
+
 SUGGEST_REPLIES = """\
-[Out of character: do not continue the story. Instead suggest 3 different things {user} could say or do next, written as {user} in first person, each 1-2 sentences, using *asterisks* for actions and "quotes" for speech. Make them clearly different in tone (for example: bold, playful, tender) and true to the current scene. Return JSON only: {{"replies": ["...", "...", "..."]}}]"""
+Here is the end of the conversation:
+
+{transcript}
+
+Write 3 different messages that {user} could send next, replying to {last}. Write each one as {user}, in first person ("I", "me"), 1-2 sentences, with *asterisks* for {user}'s own actions and "quotes" for what {user} says. Make them clearly different in tone (for example: bold, playful, tender). Never describe what {chars} do or say.
+Return JSON only: {{"replies": ["...", "...", "..."]}}"""
 
 NO_REPEAT = "Move things forward; don't reuse phrases, actions or openings from your earlier replies."
 

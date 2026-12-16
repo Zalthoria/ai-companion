@@ -205,20 +205,45 @@ async def suggest_replies(chat_id: int, user: User = Depends(current_user), db: 
     """Three possible next lines for the user, written by the local model. Nothing is saved."""
     from ..memory import prompts
 
+    from .. import tokens
+
     chat = owned_or_404(db, Chat, chat_id, user)
     async with engine.chat_lock(chat_id):
         cast = context.load_cast(db, chat, _owner_name(db, chat))
-        built = await context.build_prompt(db, cast, prompts.SUGGEST_REPLIES.format(user=cast.user_name))
+        # A separate, out-of-character prompt: reusing the roleplay prompt makes the
+        # model answer as the character instead of as the user.
+        recent = db.scalars(
+            select(Message).where(Message.chat_id == chat_id, Message.role != "system").order_by(Message.id.desc()).limit(12)
+        ).all()[::-1]
+        transcript = "\n".join(f"{cast.speaker(m)}: {tokens.trim_to(m.content, 400)}" for m in recent) or "(nothing yet)"
+        last = cast.speaker(recent[-1]) if recent and recent[-1].role != "user" else ", ".join(cast.char_names)
+        chars = ", ".join(cast.char_names)
+        persona = cast.persona.description.strip() if cast.persona and cast.persona.description.strip() else "no details given"
+        sc = chat.scene or {}
+        scene_txt = "; ".join(str(x) for x in (sc.get("location"), sc.get("mood")) if x) or "unknown"
+        msgs = [
+            {"role": "system", "content": prompts.SUGGEST_SYSTEM.format(user=cast.user_name, chars=chars, persona=persona,
+                                                                         cast=context.cast_line(cast), scene=scene_txt)},
+            {"role": "user", "content": prompts.SUGGEST_REPLIES.format(user=cast.user_name, chars=chars, last=last,
+                                                                        transcript=tokens.trim_to(transcript, 3000))},
+        ]
         try:
-            raw = await llm.complete(built.messages, max_tokens=350, temperature=0.9, json_mode=True)
+            raw = await llm.complete(msgs, max_tokens=400, temperature=0.9, json_mode=True)
         except llm.LLMError as e:
             raise HTTPException(502, str(e)) from e
     data = llm.parse_json(raw)
     replies = data.get("replies") if isinstance(data, dict) else data if isinstance(data, list) else None
     if not replies:
-        # Fall back to one suggestion per non-empty line if the model ignored the JSON format.
         replies = [ln.strip(" -•\t") for ln in raw.splitlines() if ln.strip(" -•\t")]
-    out = [str(r).strip()[:400] for r in replies if str(r).strip()][:3]
+    out = []
+    for r in replies:
+        r = str(r).strip()
+        if r.lower().startswith(cast.user_name.lower() + ":"):
+            r = r[len(cast.user_name) + 1:].strip()
+        if not r or any(r.startswith(n + ":") for n in cast.char_names):
+            continue  # a line for the character, not for the user
+        out.append(r[:400])
+    out = out[:3]
     if not out:
         raise HTTPException(502, "The model didn't return any suggestions. Try again.")
     return {"replies": out}

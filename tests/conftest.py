@@ -30,7 +30,7 @@ def fake_llm_handler(request: httpx.Request) -> httpx.Response:
     msgs = body["messages"]
     last = msgs[-1]["content"]
     FakeLLM.calls.append(body)
-    if "suggest 3 different things" in last:
+    if "could send next" in last:
         content = json.dumps({"replies": ["*waves* \"Hi!\"", "\"Tell me more.\"", "*smiles quietly*"]})
     elif "scene state" in last or "Reply with ONLY the JSON object" in last:
         first = next(m["content"] for m in msgs if "scene state" in m["content"])
