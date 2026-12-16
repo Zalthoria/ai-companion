@@ -12,7 +12,7 @@ rem Optional: a local model server to start first (e.g. llama.cpp). Put its
 rem command in start-llm.bat next to this file; it is machine-specific and not
 rem committed. It is skipped if that server is already answering.
 if exist start-llm.bat call start-llm.bat
-.venv\Scripts\python -m app
+.venv\Scripts\python -m app %*
 pause
 exit /b
 :err
