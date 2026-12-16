@@ -196,7 +196,7 @@ async def embed(texts: list[str]) -> list[list[float]] | None:
 
 async def health() -> dict:
     s = get_settings()
-    out = {"base_url": s.llm_base_url, "ok": False, "models": []}
+    out = {"base_url": s.llm_base_url, "ok": False, "models": [], "model": s.llm_model, "context_size": s.context_size}
     async with _client(s.llm_base_url, s.llm_api_key) as c:
         try:
             r = await c.get("/models", timeout=5)
